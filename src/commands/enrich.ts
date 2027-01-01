@@ -12,7 +12,7 @@ import { lookupRepository, parseRepositoryUrl, type RepositoryRef } from "../enr
 import { evaluateOsvVulnerability } from "../osv/match.ts";
 import { queryBatchUrl, queryOsvBatch } from "../osv/query.ts";
 import { lookupOsvVulnerability, type OsvRecordLookup } from "../osv/records.ts";
-import { defaultDbPath } from "../util/paths.ts";
+import { defaultDbPath, resolveDirectory } from "../util/paths.ts";
 import { nowIso } from "../util/time.ts";
 
 export const OSV_BATCH_SIZE = 100;
@@ -70,7 +70,8 @@ export async function runEnrich(options: EnrichOptions = {}): Promise<EnrichResu
   const errors: string[] = [];
 
   try {
-    const scan = store.getLatestScan();
+    const root = resolveDirectory(cwd);
+    const scan = store.getLatestScanForRoot(root) ?? store.getLatestScan();
     if (!scan) throw new Error('No scans found. Run "repoweather scan ." first.');
 
     const scannedPackages = store.getPackages(scan.id);

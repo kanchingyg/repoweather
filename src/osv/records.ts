@@ -1,8 +1,7 @@
 import type { VulnerabilitySeverity } from "../db/store.ts";
 import type { HttpClient } from "../enrich/client.ts";
+import { isObject, str } from "../util/json.ts";
 import type { OsvVulnerability } from "./match.ts";
-
-type JsonObject = Record<string, unknown>;
 
 export interface OsvRecordData {
   osvId: string;
@@ -20,14 +19,6 @@ export interface OsvRecordLookup {
   sourceUrl: string;
 }
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 function parseAliases(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
@@ -38,8 +29,8 @@ function parseSeverity(value: unknown): VulnerabilitySeverity[] {
   const entries: VulnerabilitySeverity[] = [];
   for (const item of value) {
     if (!isObject(item)) continue;
-    const type = nonEmptyString(item.type);
-    const score = nonEmptyString(item.score);
+    const type = str(item.type);
+    const score = str(item.score);
     if (type && score) entries.push({ type, score });
   }
   return entries;
@@ -50,14 +41,14 @@ export function normalizeOsvRecord(
   expectedId: string,
 ): { record: OsvRecordData; raw: OsvVulnerability } | null {
   if (!isObject(json)) return null;
-  const osvId = nonEmptyString(json.id);
+  const osvId = str(json.id);
   if (osvId !== expectedId) return null;
   return {
     record: {
       osvId,
-      modified: nonEmptyString(json.modified),
-      withdrawnAt: nonEmptyString(json.withdrawn),
-      summary: nonEmptyString(json.summary),
+      modified: str(json.modified),
+      withdrawnAt: str(json.withdrawn),
+      summary: str(json.summary),
       aliases: parseAliases(json.aliases),
       severity: parseSeverity(json.severity),
     },

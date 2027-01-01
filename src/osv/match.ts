@@ -28,6 +28,8 @@ export interface OsvVulnerability {
   [key: string]: unknown;
 }
 
+import { isObject } from "../util/json.ts";
+
 export interface VersionMatchEvidence {
   kind: "version-list" | "range";
   rangeType?: string;
@@ -46,10 +48,6 @@ export interface OsvEvaluation {
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isSemver(value: string): boolean {
   return SEMVER_RE.test(value);

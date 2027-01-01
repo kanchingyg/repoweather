@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { isObject, type JsonObject, stringArray, stringRecord } from "./json.ts";
+import { isObject, type JsonObject, stringArray, stringRecord } from "../util/json.ts";
 import {
   type DependencyType,
   type GraphRef,

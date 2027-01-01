@@ -25,9 +25,23 @@ Short engineering notes. Each entry records decisions, evidence, and verificatio
 - `render.ts` now imports `STALE_DAYS` from `build.ts` instead of duplicating `180`.
 - Workspace inserts in `src/db/store.ts` now check the insert result, matching the
   neighboring project/scan/package checks.
-- Verification: `bun test ./test` 65 pass 0 fail; `bun run typecheck`, `bun run lint`,
-  `bun run build` pass; npm adapter tests cover parse, detection, unsupported versions,
-  missing packages, link skipping, and unresolved edges.
+- Scoped latest-scan lookup: added `Store.getLatestScanForRoot` and
+  `Store.getLatestScanForProject`; `runEnrich` and `buildReport` (via `runReport`)
+  resolve the current project root with `resolveDirectory(cwd)` and fall back to the
+  global latest scan when no project matches.
+- Added `Store.getEnrichmentRuns()` read accessor for the previously write-only
+  `enrichment_runs` table.
+- Deduplicated `isObject`, `str`, `num`, `bool`, `nonEmptyString`, `stringArray`,
+  `stringRecord`, and the `JsonObject` alias into `src/util/json.ts`; osv and
+  enrich modules import from there.
+- pnpm/yarn adapters remain unimplemented: lockfiles are YAML and the project
+  forbids runtime dependencies; no pnpm/yarn binary is available in the target
+  environment.
+- Verification: `bun test ./test` 67 pass 0 fail; `bun run test:integration` 7 pass
+  0 fail; `bun run typecheck`, `bun run lint`, `bun run build`, `bun run check` pass;
+  npm adapter tests cover parse, detection, unsupported versions, missing packages,
+  link skipping, and unresolved edges; new store tests cover `getLatestScanForRoot`
+  and `getEnrichmentRuns`.
 - Limits: pnpm/yarn lockfiles remain unsupported; nested npm `node_modules/x/node_modules/y`
   resolution is not implemented (top-level name match only).
 

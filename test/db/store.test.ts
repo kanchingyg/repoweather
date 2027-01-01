@@ -220,4 +220,69 @@ describe("Store", () => {
       store.close();
     }
   });
+
+  test("getLatestScanForRoot scopes to a project root", () => {
+    const store = openStore(":memory:");
+    try {
+      const graph = parseBunLock(DEMO_LOCK);
+      const base = {
+        rootPath: "/tmp/demo",
+        projectName: "demo",
+        ecosystem: "npm",
+        scannedAt: "2027-01-01T00:00:00.000Z",
+        lockfilePath: "bun.lock",
+        lockfileVersion: 2,
+        lockfileSha256: "a".repeat(64),
+        manifestSha256: "b".repeat(64),
+        graph,
+      };
+      store.saveScan(base);
+      expect(store.getLatestScanForRoot("/tmp/demo")?.id).toBe(1);
+      expect(store.getLatestScanForRoot("/tmp/other")).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  test("getEnrichmentRuns returns recorded runs", () => {
+    const store = openStore(":memory:");
+    try {
+      const graph = parseBunLock(DEMO_LOCK);
+      const base = {
+        rootPath: "/tmp/demo",
+        projectName: "demo",
+        ecosystem: "npm",
+        scannedAt: "2027-01-01T00:00:00.000Z",
+        lockfilePath: "bun.lock",
+        lockfileVersion: 2,
+        lockfileSha256: "a".repeat(64),
+        manifestSha256: "b".repeat(64),
+        graph,
+      };
+      const scan = store.saveScan(base);
+      store.recordEnrichmentRun({
+        scanId: scan.id,
+        startedAt: "2027-01-01T00:00:00.000Z",
+        finishedAt: "2027-01-01T00:00:01.000Z",
+        packageCount: 2,
+        packageFound: 1,
+        packageMissing: 1,
+        packageErrors: 0,
+        repoCount: 1,
+        repoFound: 1,
+        repoMissing: 0,
+        repoErrors: 0,
+      });
+      const runs = store.getEnrichmentRuns();
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({
+        scanId: 1,
+        packageCount: 2,
+        packageFound: 1,
+        packageMissing: 1,
+      });
+    } finally {
+      store.close();
+    }
+  });
 });

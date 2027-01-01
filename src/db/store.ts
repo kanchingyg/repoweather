@@ -170,6 +170,21 @@ export interface VulnerabilityQueryRecord {
   matches: VulnerabilityMatchRecord[];
 }
 
+export interface EnrichmentRunRecord {
+  id: number;
+  scanId: number;
+  startedAt: string;
+  finishedAt: string;
+  packageCount: number;
+  packageFound: number;
+  packageMissing: number;
+  packageErrors: number;
+  repoCount: number;
+  repoFound: number;
+  repoMissing: number;
+  repoErrors: number;
+}
+
 export interface EnrichmentRunInput {
   scanId: number;
   startedAt: string;
@@ -190,6 +205,21 @@ interface ProjectRow {
   name: string;
   ecosystem: string;
   createdAt: string;
+}
+
+interface RawEnrichmentRunRow {
+  id: number;
+  scanId: number;
+  startedAt: string;
+  finishedAt: string;
+  packageCount: number;
+  packageFound: number;
+  packageMissing: number;
+  packageErrors: number;
+  repoCount: number;
+  repoFound: number;
+  repoMissing: number;
+  repoErrors: number;
 }
 
 interface RawScanRow {
@@ -511,6 +541,26 @@ export class Store {
 
   getLatestScan(): ScanRecord | null {
     return this.db.query<RawScanRow, []>(`${SCAN_SELECT} ORDER BY s.id DESC LIMIT 1`).get();
+  }
+
+  getLatestScanForRoot(rootPath: string): ScanRecord | null {
+    const project = this.db
+      .query<ProjectRow, [string]>(`
+        SELECT id, root_path AS rootPath, name, ecosystem, created_at AS createdAt
+        FROM projects
+        WHERE root_path = ?
+      `)
+      .get(rootPath);
+    if (!project) return null;
+    return this.getLatestScanForProject(project.id);
+  }
+
+  getLatestScanForProject(projectId: number): ScanRecord | null {
+    return this.db
+      .query<RawScanRow, [number]>(
+        `${SCAN_SELECT} WHERE s.project_id = ? ORDER BY s.id DESC LIMIT 1`,
+      )
+      .get(projectId);
   }
 
   getPreviousScan(projectId: number, beforeScanId: number): ScanRecord | null {
@@ -910,6 +960,29 @@ export class Store {
       status: row.status === "error" ? "error" : "ok",
       matches,
     };
+  }
+
+  getEnrichmentRuns(): EnrichmentRunRecord[] {
+    const rows = this.db
+      .query<RawEnrichmentRunRow, []>(`
+        SELECT
+          id,
+          scan_id AS scanId,
+          started_at AS startedAt,
+          finished_at AS finishedAt,
+          package_count AS packageCount,
+          package_found AS packageFound,
+          package_missing AS packageMissing,
+          package_errors AS packageErrors,
+          repo_count AS repoCount,
+          repo_found AS repoFound,
+          repo_missing AS repoMissing,
+          repo_errors AS repoErrors
+        FROM enrichment_runs
+        ORDER BY id
+      `)
+      .all();
+    return rows.map((row) => ({ ...row }));
   }
 
   recordEnrichmentRun(input: EnrichmentRunInput): void {

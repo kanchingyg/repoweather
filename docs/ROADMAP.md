@@ -48,6 +48,14 @@ Phases:
 4. Scoped latest-scan lookup by project root; `enrichment_runs` read accessor.
 5. Deduplicate remaining `isObject`/`str`/`num`/`bool`/`errorMessage` helpers.
 
+Status update (2027-01-01, second pass):
+- Done: scoped latest-scan lookup (`Store.getLatestScanForRoot`,
+  `getLatestScanForProject`; `runEnrich`, `runReport`/`buildReport` pass the
+  cwd-resolved project root), `Store.getEnrichmentRuns()` accessor, and helper
+  dedup into `src/util/json.ts`.
+- Blocked: pnpm/yarn adapters (YAML without a parser; project forbids runtime
+  dependencies; no pnpm/yarn binary in the target environment).
+
 ## 4. Web evidence used
 
 - package-lock.json format: docs.npmjs.com package-lock-json page (lockfileVersion 2/3,

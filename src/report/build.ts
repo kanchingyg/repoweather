@@ -359,8 +359,11 @@ export function buildReport(
   store: Store,
   now = new Date(),
   host: PlatformInfo = detectPlatform(),
+  projectRoot?: string,
 ): ReportModel {
-  const scan = store.getLatestScan();
+  const scan = projectRoot
+    ? (store.getLatestScanForRoot(projectRoot) ?? store.getLatestScan())
+    : store.getLatestScan();
   if (!scan) throw new Error('No scans found. Run "repoweather scan ." first.');
   const packages = store.getPackages(scan.id);
   const edges = store.getEdges(scan.id);

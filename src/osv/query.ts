@@ -1,6 +1,5 @@
 import type { HttpClient } from "../enrich/client.ts";
-
-type JsonObject = Record<string, unknown>;
+import { isObject } from "../util/json.ts";
 
 export interface OsvQueryInput {
   ecosystem: string;
@@ -21,10 +20,6 @@ export interface OsvBatchQueryResult {
 }
 
 const MAX_PAGES = 1000;
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseVulnRefs(value: unknown): OsvVulnRef[] {
   if (value === undefined || value === null) return [];

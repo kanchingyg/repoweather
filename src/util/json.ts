@@ -18,3 +18,19 @@ export function stringRecord(value: unknown): Record<string, string> {
   }
   return out;
 }
+
+export function str(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+export function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function bool(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+export function nonEmptyString(value: unknown): string | null {
+  return str(value);
+}

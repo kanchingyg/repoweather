@@ -1,23 +1,10 @@
 import type { PackageObservationInput } from "../db/store.ts";
+import { isObject, type JsonObject, num, str } from "../util/json.ts";
 import type { HttpClient } from "./client.ts";
-
-type JsonObject = Record<string, unknown>;
 
 export interface PackageLookup {
   found: boolean;
   observation: Omit<PackageObservationInput, "observedAt">;
-}
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function str(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function num(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 export function packageLookupUrl(client: HttpClient, ecosystem: string, name: string): string {

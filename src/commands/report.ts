@@ -1,5 +1,6 @@
 import { openStore } from "../db/store.ts";
 import { buildReport, type ReportModel } from "../report/build.ts";
+import { resolveDirectory } from "../util/paths.ts";
 import { resolveExistingDbPath } from "./enrich.ts";
 
 export interface ReportOptions {
@@ -13,7 +14,7 @@ export async function runReport(options: ReportOptions = {}): Promise<ReportMode
   const dbPath = resolveExistingDbPath(options.dbPath, cwd);
   const store = openStore(dbPath);
   try {
-    return buildReport(store, options.now ?? new Date());
+    return buildReport(store, options.now ?? new Date(), undefined, resolveDirectory(cwd));
   } finally {
     store.close();
   }
