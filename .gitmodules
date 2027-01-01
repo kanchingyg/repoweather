@@ -1,0 +1,3 @@
+[submodule "vendor/flaregate"]
+	path = vendor/flaregate
+	url = https://github.com/kanchingyg/flaregate.git
