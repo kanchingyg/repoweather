@@ -83,24 +83,39 @@ export function assessPlatform(
   return { status: "applicable", reasons: [] };
 }
 
-export function detectPlatform(): PlatformInfo {
+export interface PlatformRuntime {
+  platform: string;
+  arch: string;
+  report?: { getReport(): unknown };
+}
+
+export function detectPlatform(runtime: PlatformRuntime = currentRuntime()): PlatformInfo {
   return {
-    os: process.platform,
-    cpu: process.arch,
-    libc: detectLibc(),
+    os: runtime.platform,
+    cpu: runtime.arch,
+    libc: detectLibc(runtime),
   };
 }
 
-function detectLibc(): string | null {
-  if (process.platform !== "linux") return null;
+function currentRuntime(): PlatformRuntime {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    report: process.report,
+  };
+}
+
+function detectLibc(runtime: PlatformRuntime): string | null {
+  if (runtime.platform !== "linux") return null;
   try {
-    const report = process.report?.getReport() as
-      | { header?: { glibcVersionRuntime?: string } }
-      | undefined;
-    if (report?.header?.glibcVersionRuntime) return "glibc";
-    if (report?.header) return "musl";
+    const report = runtime.report?.getReport();
+    if (typeof report !== "object" || report === null) return null;
+    const header = (report as { header?: unknown }).header;
+    if (typeof header !== "object" || header === null) return null;
+    const glibc = (header as { glibcVersionRuntime?: unknown }).glibcVersionRuntime;
+    if (typeof glibc === "string" && glibc.length > 0) return "glibc";
+    return "musl";
   } catch {
-    // fall through
+    return null;
   }
-  return null;
 }

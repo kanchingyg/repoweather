@@ -9,7 +9,7 @@ import {
 import { HttpClient } from "../enrich/client.ts";
 import { lookupPackage } from "../enrich/packages.ts";
 import { lookupRepository, parseRepositoryUrl, type RepositoryRef } from "../enrich/repos.ts";
-import { matchOsvVulnerability } from "../osv/match.ts";
+import { evaluateOsvVulnerability } from "../osv/match.ts";
 import { queryBatchUrl, queryOsvBatch } from "../osv/query.ts";
 import { lookupOsvVulnerability, type OsvRecordLookup } from "../osv/records.ts";
 import { defaultDbPath } from "../util/paths.ts";
@@ -35,6 +35,7 @@ export interface VulnerabilityEnrichCounts {
   queried: number;
   matches: number;
   vulnerablePackages: number;
+  indeterminate: number;
   errors: number;
 }
 
@@ -167,6 +168,7 @@ async function enrichVulnerabilities(
     queried: 0,
     matches: 0,
     vulnerablePackages: 0,
+    indeterminate: 0,
     errors: 0,
   };
   const uniqueVersions = new Map<string, { ecosystem: string; name: string; version: string }>();
@@ -228,17 +230,21 @@ async function enrichVulnerabilities(
             const cached = await loadRecord(ref.id);
             if (!cached.ok) throw new Error(`vulnerability ${ref.id}: ${cached.error}`);
             if (cached.lookup.record.withdrawnAt !== null) continue;
-            const evidence = matchOsvVulnerability(
+            const evaluation = evaluateOsvVulnerability(
               query.ecosystem,
               query.name,
               query.version,
               cached.lookup.raw,
             );
-            if (evidence.length === 0) continue;
+            if (evaluation.verdict === "not_vulnerable") continue;
+            if (evaluation.verdict === "indeterminate") {
+              counts.indeterminate++;
+              continue;
+            }
             matches.push({
               vulnerabilityRecordId: cached.recordId,
               osvId: ref.id,
-              evidence,
+              evidence: evaluation.evidence,
               sourceUrl: cached.lookup.sourceUrl,
             });
           }
@@ -313,7 +319,7 @@ export function formatEnrichSummary(result: EnrichResult): string {
     `Enriched scan of ${result.scan.projectName}`,
     `  packages: ${p.queried} queried, ${p.found} found, ${p.missing} missing, ${p.errors} errors`,
     `  repositories: ${r.queried} queried, ${r.found} found, ${r.missing} missing, ${r.errors} errors`,
-    `  vulnerabilities: ${v.queried} package versions queried, ${v.matches} matches in ${v.vulnerablePackages} packages, ${v.errors} errors`,
+    `  vulnerabilities: ${v.queried} package versions queried, ${v.matches} matches in ${v.vulnerablePackages} packages, ${v.indeterminate} indeterminate, ${v.errors} errors`,
   ];
   if (result.errors.length > 0) {
     lines.push(`  errors: ${result.errors.length}`);

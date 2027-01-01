@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { runEnrich } from "../../src/commands/enrich.ts";
+import { formatEnrichSummary, runEnrich } from "../../src/commands/enrich.ts";
 import { runScan } from "../../src/commands/scan.ts";
 import { openStore } from "../../src/db/store.ts";
 import { type FetchLike, HttpClient } from "../../src/enrich/client.ts";
@@ -81,6 +81,7 @@ describe("runEnrich", () => {
         queried: 3,
         matches: 0,
         vulnerablePackages: 0,
+        indeterminate: 0,
         errors: 0,
       });
       expect(first.errors).toEqual([]);
@@ -233,6 +234,7 @@ describe("runEnrich", () => {
         queried: 3,
         matches: 1,
         vulnerablePackages: 1,
+        indeterminate: 0,
         errors: 0,
       });
       expect(result.errors).toEqual([]);
@@ -287,6 +289,71 @@ describe("runEnrich", () => {
     }
   });
 
+  test("counts unsupported OSV ranges as indeterminate without storing a match", async () => {
+    const project = makeProject();
+    try {
+      await runScan(project.root, { dbPath: project.dbPath, now: "2027-01-01T00:00:00.000Z" });
+      const client = new HttpClient({
+        attempts: 1,
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname.endsWith("/packages/lookup")) {
+            return new Response("not found", { status: 404 });
+          }
+          if (url.pathname.endsWith("/querybatch")) {
+            return Response.json({
+              results: [
+                { vulns: [] },
+                { vulns: [{ id: "GHSA-git-only", modified: "2026-12-01T00:00:00.000Z" }] },
+                { vulns: [] },
+              ],
+            });
+          }
+          if (url.pathname.endsWith("/vulns/GHSA-git-only")) {
+            return Response.json({
+              id: "GHSA-git-only",
+              modified: "2026-12-01T00:00:00.000Z",
+              affected: [
+                {
+                  package: { ecosystem: "npm", name: "foo" },
+                  ranges: [
+                    {
+                      type: "GIT",
+                      repo: "https://example.test/foo.git",
+                      events: [{ introduced: "0" }, { fixed: "abc123" }],
+                    },
+                  ],
+                },
+              ],
+            });
+          }
+          return new Response("unexpected", { status: 500 });
+        },
+      });
+
+      const result = await runEnrich({ dbPath: project.dbPath, client });
+      expect(result.vulnerabilities).toEqual({
+        queried: 3,
+        matches: 0,
+        vulnerablePackages: 0,
+        indeterminate: 1,
+        errors: 0,
+      });
+      expect(result.errors).toEqual([]);
+      expect(formatEnrichSummary(result)).toContain("1 indeterminate, 0 errors");
+
+      const store = openStore(project.dbPath);
+      try {
+        const foo = store.getLatestVulnerabilityQuery("npm", "foo", "1.0.0");
+        expect(foo).toMatchObject({ status: "ok", matches: [] });
+      } finally {
+        store.close();
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
   test("isolates OSV detail-fetch failures to the affected package query", async () => {
     const project = makeProject();
     try {
@@ -320,6 +387,7 @@ describe("runEnrich", () => {
         queried: 3,
         matches: 0,
         vulnerablePackages: 0,
+        indeterminate: 0,
         errors: 1,
       });
       expect(result.errors).toHaveLength(1);
@@ -368,6 +436,7 @@ describe("runEnrich", () => {
         queried: 3,
         matches: 0,
         vulnerablePackages: 0,
+        indeterminate: 0,
         errors: 3,
       });
       expect(result.errors).toHaveLength(3);

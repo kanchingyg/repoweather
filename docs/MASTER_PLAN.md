@@ -1,6 +1,6 @@
 # RepoWeather Master Plan
 
-Status: accepted; MVP delivered with platform-aware outdated detection and OSV vulnerability intelligence
+Status: accepted; MVP plus reliability release with platform-aware outdated detection, OSV vulnerability intelligence, and remediation evidence
 Last updated: 2027-01-01
 
 ## 1. Purpose
@@ -147,6 +147,7 @@ src/
     match.ts             local SEMVER/npm ECOSYSTEM range matcher
   report/
     platform.ts          host platform detection and os/cpu/libc assessment
+    remediation.ts       dependency path tracing and upgrade implications
     build.ts             report model from stored snapshots
     render.ts            human-readable rendering
   util/
@@ -309,10 +310,15 @@ columns so future parsers can reprocess them. New vulnerability tables are creat
   - accept exact `affected.versions` membership;
   - evaluate `SEMVER` and npm `ECOSYSTEM` ranges with OSV's event algorithm and ordering
     (`introduced`, `last_affected`, `fixed`, `limit`), including `0` and `*` special values;
-  - skip `GIT` and unsupported ecosystem ranges.
+  - return a three-way verdict: `vulnerable` with evidence, `not_vulnerable`, or `indeterminate`
+    when a matching package uses `GIT`, a non-npm `ECOSYSTEM` range, malformed ranges, or
+    non-semver versions for range evaluation;
+  - count indeterminate advisory evaluations separately; do not store them as matches.
 - Batch failures mark every query in that batch as `error`; detail-fetch failures mark affected
   package queries as `error`; package and repository stages continue.
 - Preserve aliases and raw severity entries without computing scores.
+- Matching stays deterministic and explainable; accuracy fixtures measure vulnerable, patched,
+  unaffected, withdrawn, and ambiguous cases separately.
 - Base URL override: `REPOWEATHER_OSV_API_BASE` (default `https://api.osv.dev/v1`).
 
 ### Transport rules
@@ -352,7 +358,7 @@ repoweather report [--all] [--json]
 - Fetch upstream repository metadata for each unique repository URL.
 - Query OSV for each unique package version and fetch matched records for local evidence.
 - Store timestamped observations, including vulnerability records, queries, and matches.
-- Print counts: packages, repositories, and vulnerability queries/matches/errors.
+- Print counts: packages, repositories, and vulnerability queries/matches/indeterminate/errors.
 - Exit non-zero only when transient errors occurred.
 
 ### `report`
@@ -368,7 +374,9 @@ repoweather report [--all] [--json]
 - Print findings:
   - applicable outdated resolved versions (semver comparison against latest release)
   - OSV vulnerability matches with aliases, summary, published severity, match evidence,
-    observation time, source URL, and advisory URL
+    vulnerable range, installed version, patched version when a `fixed` event exists, latest
+    published version and whether it satisfies the fix, dependency paths from the workspace, and
+    deterministic upgrade implications, plus observation time, source URL, and advisory URL
   - archived upstream repositories
   - upstream repositories with no push in 180+ days, labelled as a maintenance signal
   - missing package or repository metadata
@@ -385,6 +393,8 @@ repoweather report [--all] [--json]
 
 - GitHub Advisory Database or other vulnerability feeds beyond OSV.
 - `GIT` commit-range vulnerability matching (requires repository history).
+- Neural networks or probabilistic scoring for deterministic version-range matching.
+- Automated dependency upgrades; RepoWeather reports paths and implications only.
 - License obligations or legal scoring.
 - Non-Bun ecosystems and lockfiles.
 - Continuous monitoring daemon or SaaS dashboard.

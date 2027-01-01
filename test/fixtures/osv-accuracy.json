@@ -1,0 +1,490 @@
+{
+  "cases": [
+    {
+      "id": "vulnerable-range-basic",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "lodash",
+      "version": "4.17.20",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-1",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "lodash" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-introduced-boundary",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-2",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "1.0.0" }, { "fixed": "1.1.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-last-affected-boundary",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.2.3",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-3",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [{ "introduced": "1.0.0" }, { "last_affected": "1.2.3" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-prerelease",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0-beta.2",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-4",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [{ "introduced": "1.0.0-beta.1" }, { "fixed": "1.0.0-beta.3" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-multiple-ranges",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "2.1.0",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-5",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [
+                  { "introduced": "1.0.0" },
+                  { "fixed": "1.5.0" },
+                  { "introduced": "2.0.0" },
+                  { "fixed": "2.5.0" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-explicit-version",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "weird-tag",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-6",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "versions": ["weird-tag"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-wildcard-package",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "anything",
+      "version": "1.5.0",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-7",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "*" },
+            "ranges": [
+              { "type": "ECOSYSTEM", "events": [{ "introduced": "1.0.0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "vulnerable-limit-inside",
+      "category": "vulnerable",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.4.9",
+      "expected": "vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-8",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [
+                  { "introduced": "1.0.0" },
+                  { "fixed": "2.0.0" },
+                  { "limit": "1.5.0" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "patched-fixed-exact",
+      "category": "patched",
+      "ecosystem": "npm",
+      "package": "lodash",
+      "version": "4.17.21",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-9",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "lodash" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "patched-last-affected-plus-one",
+      "category": "patched",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.2.4",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-10",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [{ "introduced": "1.0.0" }, { "last_affected": "1.2.3" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "patched-multiple-ranges-outside",
+      "category": "patched",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "2.6.0",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-11",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [
+                  { "introduced": "1.0.0" },
+                  { "fixed": "1.5.0" },
+                  { "introduced": "2.0.0" },
+                  { "fixed": "2.5.0" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unaffected-before-introduced",
+      "category": "unaffected",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "0.9.9",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-12",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "1.0.0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unaffected-other-package",
+      "category": "unaffected",
+      "ecosystem": "npm",
+      "package": "lodash",
+      "version": "4.17.20",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-13",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "lodash-es" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unaffected-other-ecosystem",
+      "category": "unaffected",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-14",
+        "affected": [
+          {
+            "package": { "ecosystem": "PyPI", "name": "pkg" },
+            "ranges": [
+              { "type": "ECOSYSTEM", "events": [{ "introduced": "0" }, { "fixed": "9.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unaffected-at-limit",
+      "category": "unaffected",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.5.0",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-15",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [
+                  { "introduced": "1.0.0" },
+                  { "fixed": "2.0.0" },
+                  { "limit": "1.5.0" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "withdrawn-active-range",
+      "category": "withdrawn",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-16",
+        "withdrawn": "2026-02-01T00:00:00Z",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "withdrawn-explicit-version",
+      "category": "withdrawn",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "not_vulnerable",
+      "advisory": {
+        "id": "OSV-FIXTURE-17",
+        "withdrawn": "2026-02-01T00:00:00Z",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "versions": ["1.0.0"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-non-semver-version",
+      "category": "ambiguous",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "latest",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-18",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-git-range",
+      "category": "ambiguous",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-19",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "GIT",
+                "repo": "https://example.test/repo.git",
+                "events": [{ "introduced": "0" }, { "fixed": "abc123" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-non-npm-ecosystem-range",
+      "category": "ambiguous",
+      "ecosystem": "PyPI",
+      "package": "pkg",
+      "version": "1.0.0",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-20",
+        "affected": [
+          {
+            "package": { "ecosystem": "PyPI", "name": "pkg" },
+            "ranges": [
+              { "type": "ECOSYSTEM", "events": [{ "introduced": "0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-malformed-event-object",
+      "category": "ambiguous",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.5.0",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-21",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "SEMVER",
+                "events": [{ "introduced": "1.0.0", "fixed": "2.0.0" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-invalid-event-version",
+      "category": "ambiguous",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "1.5.0",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-22",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              { "type": "SEMVER", "events": [{ "introduced": "not-a-version" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-git-plus-supported-no-match",
+      "category": "ambiguous",
+      "ecosystem": "npm",
+      "package": "pkg",
+      "version": "3.0.0",
+      "expected": "indeterminate",
+      "advisory": {
+        "id": "OSV-FIXTURE-23",
+        "affected": [
+          {
+            "package": { "ecosystem": "npm", "name": "pkg" },
+            "ranges": [
+              {
+                "type": "GIT",
+                "repo": "https://example.test/repo.git",
+                "events": [{ "introduced": "0" }]
+              },
+              { "type": "SEMVER", "events": [{ "introduced": "1.0.0" }, { "fixed": "2.0.0" }] }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

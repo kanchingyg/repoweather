@@ -378,6 +378,29 @@ describe("buildReport", () => {
             summary: "Active issue",
             severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N" }],
             evidence,
+            vulnerableRange: "< 1.1.0",
+            patchedVersion: "1.1.0",
+            latestVersion: "1.0.0",
+            latestSatisfiesPatch: false,
+            paths: [
+              {
+                workspace: "",
+                direct: true,
+                steps: [
+                  {
+                    kind: "package",
+                    key: "foo",
+                    name: "foo",
+                    version: "1.0.0",
+                    declaredRange: "^1.0.0",
+                    type: "production",
+                    optional: false,
+                  },
+                ],
+              },
+            ],
+            upgrade:
+              "upgrade foo from 1.0.0 to >= 1.1.0 in package.json (declared ^1.0.0); latest published 1.0.0 is below the fixed version 1.1.0",
             observedAt: "2027-01-01T00:00:02.000Z",
             sourceUrl: "https://api.osv.dev/v1/vulns/GHSA-active-0001",
             advisoryUrl: "https://osv.dev/vulnerability/GHSA-active-0001",
@@ -389,6 +412,13 @@ describe("buildReport", () => {
         expect(rendered).toContain("Vulnerabilities (1)");
         expect(rendered).toContain("foo@1.0.0 · GHSA-active-0001 · CVE-2026-0002 · Active issue");
         expect(rendered).toContain("match: matched SEMVER range (introduced 0, fixed 1.1.0)");
+        expect(rendered).toContain(
+          "remediation: range < 1.1.0 · installed 1.0.0 · patched >= 1.1.0 · latest 1.0.0 (below patch)",
+        );
+        expect(rendered).toContain("path: . -> foo@1.0.0 (production ^1.0.0)");
+        expect(rendered).toContain(
+          "upgrade: upgrade foo from 1.0.0 to >= 1.1.0 in package.json (declared ^1.0.0)",
+        );
         expect(rendered).toContain("https://osv.dev/vulnerability/GHSA-active-0001");
         expect(rendered).toContain("observed 2027-01-01T00:00:02.000Z");
       } finally {

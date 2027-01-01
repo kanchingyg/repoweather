@@ -37,21 +37,28 @@ The default database is `.repoweather/repoweather.db` inside the scanned project
   User-Agent and appends package, repository, and vulnerability observations with source URLs
   and raw responses. It does not overwrite earlier observations. Set
   `REPOWEATHER_PACKAGES_API_BASE`, `REPOWEATHER_REPOS_API_BASE`, or `REPOWEATHER_OSV_API_BASE`
-  to override endpoints for testing or local mirrors.
+  to override endpoints for testing or local mirrors. Advisories whose ranges cannot be
+  evaluated locally are counted as indeterminate, not reported as findings.
 - `report` shows direct dependencies, platform-aware outdated versions, OSV vulnerability
   matches with evidence, upstream maintenance signals (archived repositories, no push in 180+
   days), missing metadata, unresolved edges, and package changes since the previous scan.
   Outdated findings exclude packages incompatible with (or not verifiable for) the current host;
-  the full inventory keeps them with platform status and reasons.
+  the full inventory keeps them with platform status and reasons. Each vulnerability finding
+  includes the matched range, installed version, patched version when a `fixed` event exists,
+  latest published version, dependency paths from the workspace, and deterministic upgrade
+  implications.
 
 ## Current limits
 
 - Only Bun lockfiles (`bun.lock`) and the npm registry ecosystem are supported.
 - OSV matching evaluates `SEMVER` and npm `ECOSYSTEM` ranges plus explicit affected versions.
-  `GIT` ranges are not evaluated locally; withdrawn advisories are excluded. Advisory severities
-  are displayed as published by OSV, not converted into risk scores.
+  `GIT` ranges are not evaluated locally; withdrawn advisories are excluded, and unsupported
+  ranges produce an indeterminate count. Advisory severities are displayed as published by OSV,
+  not converted into risk scores. Version-range matching is deterministic; no ML is used.
 - Platform checks cover `os`, `cpu`, and `libc` constraints on the current host. Non-Linux hosts
   report `libc: null`, so packages requiring a specific libc can evaluate as `unknown`.
+  Detection and classification are covered by injected runtime matrices for macOS, Windows,
+  Linux glibc, and Linux musl; actual execution is verified on the host running the tests.
 - License policy scoring and ML are intentionally out of scope.
 - ecosyste.ms data is CC-BY-SA-4.0. OSV records keep their source and advisory URLs; review
   upstream database attribution before commercial use.

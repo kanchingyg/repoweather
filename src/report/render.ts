@@ -1,4 +1,5 @@
 import type { MissingMetadataFinding, ReportModel, ReportPackage } from "./build.ts";
+import type { DependencyPath } from "./remediation.ts";
 
 export interface RenderOptions {
   all: boolean;
@@ -11,6 +12,18 @@ const ISSUE_LABELS: Record<MissingMetadataFinding["issue"], string> = {
   "repository-not-enriched": "upstream repository not enriched yet",
   "repository-not-found": "upstream repository not found",
 };
+
+function formatPath(path: DependencyPath): string {
+  const root = path.workspace === "" ? "." : path.workspace;
+  const steps = path.steps.map((step) => {
+    const label =
+      step.kind === "package"
+        ? `${step.name}@${step.version ?? "unknown"}`
+        : `workspace(${step.name})`;
+    return `${label} (${step.type} ${step.declaredRange})`;
+  });
+  return [root, ...steps].join(" -> ");
+}
 
 function packageLine(pkg: ReportPackage, showDirect: boolean): string {
   const parts = [`${pkg.name}@${pkg.version}`];
@@ -90,6 +103,29 @@ export function renderReport(report: ReportModel, options: RenderOptions = { all
       for (const evidence of item.evidence) {
         lines.push(`    match: ${evidence.explanation}`);
       }
+      const remediation = [
+        `range ${item.vulnerableRange ?? "unknown"}`,
+        `installed ${item.version}`,
+        item.patchedVersion
+          ? `patched >= ${item.patchedVersion}`
+          : "patched version not stated in matched range",
+      ];
+      if (item.latestVersion !== null) {
+        const status =
+          item.latestSatisfiesPatch === true
+            ? " (satisfies patch)"
+            : item.latestSatisfiesPatch === false
+              ? " (below patch)"
+              : "";
+        remediation.push(`latest ${item.latestVersion}${status}`);
+      }
+      lines.push(`    remediation: ${remediation.join(" · ")}`);
+      if (item.paths.length === 0) {
+        lines.push("    path: no path from workspace to this package node");
+      } else {
+        for (const path of item.paths) lines.push(`    path: ${formatPath(path)}`);
+      }
+      lines.push(`    upgrade: ${item.upgrade}`);
       if (item.severity.length > 0) {
         const severity = item.severity.map((entry) => `${entry.type} ${entry.score}`).join("; ");
         lines.push(`    severity: ${severity}`);

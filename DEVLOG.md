@@ -92,3 +92,42 @@ collection before any ML work.
 
 Next: ecosystem adapters (npm, pnpm) and temporal comparison of stored observations before any
 ML work.
+
+## 2027-01-01 — Reliability: cross-platform validation, accuracy fixtures, remediation intelligence
+
+- Made platform detection injectable (`detectPlatform(runtime)` with `platform`, `arch`, optional
+  `report.getReport()`) and added runtime tests for Linux glibc, Linux musl, Linux missing report
+  header, throwing report API, macOS, and Windows. Added an 8-host classification matrix covering
+  macOS x64/arm64, Windows x64/arm64, and Linux glibc/musl on x64/arm64 against positive, negated,
+  and combined constraints. Unknown host libc stays `unknown` when `os`/`cpu` pass, and a concrete
+  mismatch still wins as `incompatible`.
+- Split OSV matching into `evaluateOsvVulnerability()` returning a three-way verdict
+  (`vulnerable`, `not_vulnerable`, `indeterminate`) plus reason. Added 23 categorized accuracy
+  fixtures in `test/fixtures/osv-accuracy.json` (vulnerable, patched, unaffected, withdrawn,
+  ambiguous) covering boundaries, prereleases, multiple ranges, explicit versions, wildcard
+  packages, limits, malformed records, GIT ranges, and non-npm ECOSYSTEM ranges. Fixture results:
+  17 determinate cases with 0 false positives and 0 false negatives, 6 ambiguous cases all
+  classified `indeterminate`, accuracy 1.0 on determinate cases.
+- Enrichment now counts indeterminate advisory evaluations separately and does not store them as
+  matches. Added patched-version extraction (explicit `fixed` boundaries only) and matched-range
+  interval formatting, verified against the accuracy fixtures.
+- Added `src/report/remediation.ts`:
+  - reverse-BFS over stored scan edges finds one shortest dependency path per direct workspace
+    edge reaching the package node, preserving declared ranges/types and avoiding cycles;
+  - report findings add `vulnerableRange`, `patchedVersion`, `latestVersion`,
+    `latestSatisfiesPatch`, `paths`, and deterministic `upgrade` text;
+  - upgrade text covers direct vs transitive paths, latest-version comparison, missing fixed
+    versions, and host platform incompatibility/unknown caveats;
+  - human rendering prints remediation, path, and upgrade lines per finding.
+- Verification:
+  - `bun test ./test`: 61 pass, 0 fail across 12 files.
+  - `bun run test:integration`: 7 pass, 0 fail.
+  - `bun run typecheck`, `bun run lint`, `bun run build`, `bun run check`: pass.
+  - Live lodash@4.17.20 smoke: 4 OSV matches, each with range, patched version (4.17.21/4.18.0/
+    4.17.23), direct path, and latest 4.18.1 satisfies the fix.
+- Limit: actual cross-platform execution was verified on macOS x64 only in this environment.
+  Linux glibc/musl and Windows coverage uses injected runtime detection and classification
+  matrices; no Docker or alternate OS runner was available.
+
+Next: run the suite on real Linux glibc/musl and Windows hosts, then ecosystem adapters and
+temporal comparison before any ML work.

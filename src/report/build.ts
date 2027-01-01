@@ -8,7 +8,12 @@ import type {
   VulnerabilitySeverity,
 } from "../db/store.ts";
 import { parseRepositoryUrl } from "../enrich/repos.ts";
-import type { OsvRangeEvent, VersionMatchEvidence } from "../osv/match.ts";
+import {
+  describeVulnerableRange,
+  type OsvRangeEvent,
+  patchedVersionFromEvidence,
+  type VersionMatchEvidence,
+} from "../osv/match.ts";
 import { osvAdvisoryUrl } from "../osv/records.ts";
 import { daysSince } from "../util/time.ts";
 import {
@@ -17,6 +22,12 @@ import {
   type PlatformInfo,
   type PlatformStatus,
 } from "./platform.ts";
+import {
+  type DependencyPath,
+  describeUpgrade,
+  findDependencyPaths,
+  pathKey,
+} from "./remediation.ts";
 
 export const STALE_DAYS = 180;
 
@@ -127,6 +138,12 @@ export interface VulnerabilityFinding {
   summary: string | null;
   severity: VulnerabilitySeverity[];
   evidence: VersionMatchEvidence[];
+  vulnerableRange: string | null;
+  patchedVersion: string | null;
+  latestVersion: string | null;
+  latestSatisfiesPatch: boolean | null;
+  paths: DependencyPath[];
+  upgrade: string;
   observedAt: string;
   sourceUrl: string;
   advisoryUrl: string;
@@ -433,6 +450,15 @@ export function buildReport(
     (pkg) => pkg.versionStatus === "outdated" && pkg.platformStatus !== "applicable",
   ).length;
 
+  const lockKeysByIdentity = new Map<string, string[]>();
+  for (const pkg of reportPackages) {
+    const identity = `${pkg.ecosystem}:${pkg.name}@${pkg.version}`;
+    const keys = lockKeysByIdentity.get(identity);
+    if (keys) keys.push(pkg.lockKey);
+    else lockKeysByIdentity.set(identity, [pkg.lockKey]);
+  }
+  const pathsByPackage = new Map<string, DependencyPath[]>();
+
   const vulnerabilityFindings: VulnerabilityFinding[] = [];
   const seenVulnerabilityPackages = new Set<string>();
   for (const pkg of reportPackages) {
@@ -445,6 +471,40 @@ export function buildReport(
       if (match.record.withdrawnAt !== null) continue;
       const evidence = parseEvidence(match.evidenceJson);
       if (evidence.length === 0) continue;
+
+      const paths: DependencyPath[] = [];
+      const seenPaths = new Set<string>();
+      for (const lockKey of lockKeysByIdentity.get(identity) ?? []) {
+        let packagePaths = pathsByPackage.get(lockKey);
+        if (!packagePaths) {
+          packagePaths = findDependencyPaths(edges, packages, lockKey);
+          pathsByPackage.set(lockKey, packagePaths);
+        }
+        for (const path of packagePaths) {
+          const key = pathKey(path);
+          if (seenPaths.has(key)) continue;
+          seenPaths.add(key);
+          paths.push(path);
+        }
+      }
+      paths.sort((a, b) => {
+        if (a.direct !== b.direct) return a.direct ? -1 : 1;
+        const workspaceOrder = a.workspace.localeCompare(b.workspace);
+        if (workspaceOrder !== 0) return workspaceOrder;
+        return pathKey(a).localeCompare(pathKey(b));
+      });
+
+      const patchedVersion = patchedVersionFromEvidence(pkg.version, evidence);
+      const { latestSatisfiesPatch, upgrade } = describeUpgrade({
+        name: pkg.name,
+        installedVersion: pkg.version,
+        platformStatus: pkg.platformStatus,
+        platformReasons: pkg.platformReasons,
+        patchedVersion,
+        latestVersion: pkg.latestVersion,
+        paths,
+      });
+
       vulnerabilityFindings.push({
         osvId: match.osvId,
         ecosystem: pkg.ecosystem,
@@ -455,6 +515,12 @@ export function buildReport(
         summary: match.record.summary,
         severity: match.record.severity,
         evidence,
+        vulnerableRange: describeVulnerableRange(pkg.version, evidence),
+        patchedVersion,
+        latestVersion: pkg.latestVersion,
+        latestSatisfiesPatch,
+        paths,
+        upgrade,
         observedAt: match.observedAt,
         sourceUrl: match.sourceUrl || match.record.sourceUrl,
         advisoryUrl: osvAdvisoryUrl(match.osvId),
