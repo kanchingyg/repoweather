@@ -1,7 +1,7 @@
 # RepoWeather
 
 Local-first dependency intelligence CLI for TypeScript/Bun projects. Scans a project's
-`package.json` and `bun.lock`, stores snapshots in SQLite, enriches packages and upstream
+`package.json` and a supported lockfile (`bun.lock` or `package-lock.json`), stores snapshots in SQLite, enriches packages and upstream
 repositories from ecosyste.ms, queries OSV for vulnerabilities, and reports what changed between
 scans.
 
@@ -30,7 +30,8 @@ bun run src/cli.ts report --json
 The default database is `.repoweather/repoweather.db` inside the scanned project. Use
 `--db <path>` to override it.
 
-- `scan` is offline and reads `package.json` and `bun.lock` (lockfileVersion 1-3). It records
+- `scan` is offline and reads `package.json` and a supported lockfile: `bun.lock`
+  (lockfileVersion 1-3) or `package-lock.json` (lockfileVersion 2-3). It records
   resolved versions, dependency edges, direct/transitive classification, dependency types,
   optional and peer edges, and OS/CPU/libc restrictions. Every scan is appended.
 - `enrich` is the only network stage. It queries ecosyste.ms and OSV with a descriptive
@@ -50,7 +51,9 @@ The default database is `.repoweather/repoweather.db` inside the scanned project
 
 ## Current limits
 
-- Only Bun lockfiles (`bun.lock`) and the npm registry ecosystem are supported.
+- Only Bun lockfiles (`bun.lock`, lockfileVersion 1-3) and npm `package-lock.json`
+  (lockfileVersion 2-3) are supported. `pnpm-lock.yaml`, `yarn.lock`, and
+  `npm-shrinkwrap.json` are rejected with a clear error.
 - OSV matching evaluates `SEMVER` and npm `ECOSYSTEM` ranges plus explicit affected versions.
   `GIT` ranges are not evaluated locally; withdrawn advisories are excluded, and unsupported
   ranges produce an indeterminate count. Advisory severities are displayed as published by OSV,

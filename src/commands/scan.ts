@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import type { ScanRecord } from "../db/store.ts";
 import { openStore } from "../db/store.ts";
-import { parseProjectLockfile } from "../lockfiles/index.ts";
+import { detectLockfile, parseProjectLockfile } from "../lockfiles/index.ts";
 import { sha256 } from "../util/hash.ts";
 import { readPackageManifest, resolveDbPath, resolveDirectory } from "../util/paths.ts";
 import { nowIso } from "../util/time.ts";
@@ -17,14 +17,17 @@ export interface ScanResult {
   scan: ScanRecord;
   dbPath: string;
   warnings: string[];
+  directCount: number;
 }
 
 export async function runScan(targetPath: string, options: ScanOptions = {}): Promise<ScanResult> {
   const cwd = options.cwd ?? process.cwd();
   const projectRoot = resolveDirectory(targetPath, cwd);
   const manifest = readPackageManifest(projectRoot);
-  const { graph, lockfilePath } = await parseProjectLockfile(projectRoot);
+  const adapter = detectLockfile(projectRoot);
+  const lockfilePath = join(projectRoot, adapter.lockfile);
   const lockfileText = readFileSync(lockfilePath, "utf8");
+  const { graph } = await parseProjectLockfile(projectRoot, { lockfileText });
   const dbPath = resolveDbPath(options.dbPath, projectRoot, cwd);
   const scannedAt = options.now ?? nowIso();
 
@@ -41,7 +44,12 @@ export async function runScan(targetPath: string, options: ScanOptions = {}): Pr
       manifestSha256: sha256(manifest.raw),
       graph,
     });
-    return { scan, dbPath, warnings: graph.warnings };
+    return {
+      scan,
+      dbPath,
+      warnings: graph.warnings,
+      directCount: graph.edges.filter((edge) => edge.direct).length,
+    };
   } finally {
     store.close();
   }
@@ -52,6 +60,7 @@ export function formatScanSummary(result: ScanResult): string {
   const lines = [
     `Scanned ${scan.projectName} (${scan.lockfilePath} v${scan.lockfileVersion})`,
     `  packages: ${scan.packageCount}`,
+    `  direct: ${result.directCount}`,
     `  edges: ${scan.edgeCount}, unresolved: ${scan.unresolvedEdgeCount}`,
     `  database: ${result.dbPath}`,
   ];

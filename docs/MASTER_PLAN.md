@@ -178,6 +178,18 @@ Each lockfile adapter returns the same normalized graph:
 The generic application and report never import Bun-specific parsing details. Adding npm or pnpm
 later means adding another adapter behind the same contract.
 
+## 6. Lockfile adapters
+
+Adapters live behind the same `LockfileAdapter` contract in `src/lockfiles/`:
+
+- `bun.lock` via `src/lockfiles/bun.ts` (lockfileVersion 1-3).
+- `package-lock.json` via `src/lockfiles/npm.ts` (lockfileVersion 2-3). It reads the
+  `packages` map, treats the `""` root entry as the root workspace, resolves dependency
+  names to package nodes, and skips `link: true` entries with a warning.
+
+`pnpm-lock.yaml`, `yarn.lock`, and `npm-shrinkwrap.json` are still unsupported and are
+rejected with a clear error.
+
 ## 6. Bun lockfile parsing model
 
 The Bun adapter:
@@ -343,7 +355,7 @@ repoweather report [--all] [--json]
 
 ### `scan .`
 
-- Detect `bun.lock` and `package.json`.
+- Detect `bun.lock` or `package-lock.json` and `package.json`.
 - Parse the lockfile locally.
 - Create or reuse the project row.
 - Append a new scan and graph snapshot.
@@ -396,7 +408,9 @@ repoweather report [--all] [--json]
 - Neural networks or probabilistic scoring for deterministic version-range matching.
 - Automated dependency upgrades; RepoWeather reports paths and implications only.
 - License obligations or legal scoring.
-- Non-Bun ecosystems and lockfiles.
+- Non-Bun ecosystems and lockfiles. Current support: `bun.lock` (lockfileVersion 1-3) and
+  `package-lock.json` (lockfileVersion 2-3); `pnpm-lock.yaml`, `yarn.lock`, and
+  `npm-shrinkwrap.json` are not supported yet.
 - Continuous monitoring daemon or SaaS dashboard.
 - Risk scores.
 - Neural networks and predictions.

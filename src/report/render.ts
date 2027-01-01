@@ -1,4 +1,9 @@
-import type { MissingMetadataFinding, ReportModel, ReportPackage } from "./build.ts";
+import {
+  type MissingMetadataFinding,
+  type ReportModel,
+  type ReportPackage,
+  STALE_DAYS,
+} from "./build.ts";
 import type { DependencyPath } from "./remediation.ts";
 
 export interface RenderOptions {
@@ -44,7 +49,7 @@ function packageLine(pkg: ReportPackage, showDirect: boolean): string {
   if (pkg.upstream) {
     parts.push(`${pkg.upstream.host}/${pkg.upstream.fullName}`);
     if (pkg.upstream.archived) parts.push("archived");
-    else if (pkg.upstream.daysSincePush !== null && pkg.upstream.daysSincePush >= 180) {
+    else if (pkg.upstream.daysSincePush !== null && pkg.upstream.daysSincePush >= STALE_DAYS) {
       parts.push(`last push ${pkg.upstream.daysSincePush}d ago`);
     }
   } else if (pkg.metadataStatus === "not-enriched") {

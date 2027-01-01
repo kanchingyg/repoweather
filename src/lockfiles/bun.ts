@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
+import { isObject, type JsonObject, stringArray, stringRecord } from "./json.ts";
 import {
   type DependencyType,
   type GraphRef,
@@ -10,27 +11,6 @@ import {
   type LockfileWorkspace,
   type ParsedLockfile,
 } from "./types.ts";
-
-type JsonObject = Record<string, unknown>;
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringArray(value: unknown): string[] {
-  if (typeof value === "string" && value.length > 0) return [value];
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === "string");
-}
-
-function stringRecord(value: unknown): Record<string, string> {
-  if (!isObject(value)) return {};
-  const out: Record<string, string> = {};
-  for (const [key, raw] of Object.entries(value)) {
-    if (typeof raw === "string") out[key] = raw;
-  }
-  return out;
-}
 
 function parseResolution(resolution: string): { name: string; version: string } | null {
   const at = resolution.lastIndexOf("@");

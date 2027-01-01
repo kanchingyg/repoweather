@@ -454,7 +454,8 @@ export class Store {
       if (!scan) throw new Error("Failed to insert scan");
 
       for (const workspace of input.graph.workspaces) {
-        insertWorkspace.get(scan.id, workspace.path, workspace.name);
+        const workspaceRow = insertWorkspace.get(scan.id, workspace.path, workspace.name);
+        if (!workspaceRow) throw new Error(`Failed to insert workspace ${workspace.path}`);
       }
 
       const directKeys = new Set(

@@ -2,6 +2,38 @@
 
 Short engineering notes. Each entry records decisions, evidence, and verification.
 
+## 2027-01-01 — npm package-lock.json adapter and audit fixes
+
+- Inspected other GitHub repos: many use `bun.lock` (agent-dm, wrangler-doctor, dncp-terminal,
+  rowguard, Rin, sql-hotroll, repomcp, env-phantom, mcp-crush, agent-cassette), `package-lock.json`
+  v3 (mailflare, sonicjs, nodewarden, dbwatch, pgcow, pg-lock-xray, veriflare, flaredump, LinkFree),
+  `pnpm-lock.yaml` v9 (sonicjs, cloudflare_temp_email, counterscale, typescript-sdk), and
+  `yarn.lock` v1 (microfeed). `pnpm-lock.yaml` needs a YAML parser; deferred.
+- Added `src/lockfiles/npm.ts` with `parseNpmLock` and `npmLockAdapter` for `package-lock.json`
+  lockfileVersion 2-3: reads the `packages` map, treats the `""` root entry as the root
+  workspace, resolves dependency names to package nodes, preserves direct/transitive
+  classification, optional and peer edges, platform `os`/`cpu`/`libc` fields, registry and
+  integrity, and skips `link: true` entries with a warning. Unresolved edges stay null.
+- Extracted `isObject`, `stringArray`, `stringRecord` into `src/lockfiles/json.ts`; `bun.ts`
+  imports them.
+- Registered the npm adapter in `src/lockfiles/index.ts`; `package-lock.json` removed from the
+  unsupported list; unsupported message and "No lockfile found" message updated.
+- Fixed scan lockfile hash race: `runScan` reads the lockfile text once and parses from that
+  text via `parseProjectLockfile(root, { lockfileText })`, so stored `lockfile_sha256` matches
+  the parsed graph.
+- Scan summary now prints the direct edge count (MASTER_PLAN requires it).
+- `render.ts` now imports `STALE_DAYS` from `build.ts` instead of duplicating `180`.
+- Workspace inserts in `src/db/store.ts` now check the insert result, matching the
+  neighboring project/scan/package checks.
+- Verification: `bun test ./test` 65 pass 0 fail; `bun run typecheck`, `bun run lint`,
+  `bun run build` pass; npm adapter tests cover parse, detection, unsupported versions,
+  missing packages, link skipping, and unresolved edges.
+- Limits: pnpm/yarn lockfiles remain unsupported; nested npm `node_modules/x/node_modules/y`
+  resolution is not implemented (top-level name match only).
+
+Next: pnpm/yarn adapters, enrichment_runs read accessor, scoped latest-scan lookup by
+project, and the audit fixes for duplicated helpers in osv/enrich modules.
+
 ## 2027-01-01 — Plan before code
 
 - Revised primary object: scanned project first, upstream repository second.
