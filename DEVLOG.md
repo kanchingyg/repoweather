@@ -19,3 +19,30 @@ Short engineering notes. Each entry records decisions, evidence, and verificatio
   scan its real `package.json` and `bun.lock`; Flaregate source is never modified.
 
 Next: initialize private repository, add the pinned Flaregate submodule, and build the parser.
+
+## 2027-01-01 — MVP implementation and verification
+
+- Initialized private repository `kanchingyg/repoweather` and pushed the plan.
+- Added Flaregate as a git submodule pinned to `3eb52cc71c8b0e57a554146ef294249bc9bdfbce`.
+  RepoWeather never edits Flaregate; the checkout stayed clean through all tests and scans.
+- Built the Bun lockfile parser (`src/lockfiles/bun.ts`) with nearest-ancestor key resolution,
+  preserving direct/transitive edges, dependency types, optional and peer edges, and platform
+  fields. Unsupported lockfiles fail with a clear error.
+- Built the SQLite store (`src/db/store.ts`) with append-only scans and observations. Package
+  identities are deduplicated, but every scan snapshot and observation row is retained.
+- Built enrichment (`src/enrich/`) against `packages.ecosyste.ms` and `repos.ecosyste.ms` with
+  a descriptive User-Agent, bounded retries, and raw response/source URL storage.
+- Built report and scan diff (`src/report/`) with explicit findings only: outdated versions,
+  archived/stale upstreams, missing metadata, unresolved edges, and added/removed/up/downgraded
+  packages. No scores or ML.
+- Verification:
+  - Flaregate parser integration: 86 packages, 91 edges, 6 direct, 0 unresolved, 0 warnings.
+    Nested resolution verified for `bun-types/@types/node/undici-types`.
+  - `bun test ./test`: 22 pass, 0 fail.
+  - `bun run typecheck`, `bun run lint`, `bun run build`: pass.
+  - Live `enrich` on Flaregate: 83 unique packages looked up (all found), 11 upstream repos
+    looked up (all found), 0 errors. This was a live snapshot and will drift over time.
+  - `bun run check` (Flaregate gate): pass.
+
+Next: ecosystem adapters (npm, pnpm), vulnerability data, and eventually temporal data
+collection before any ML work.

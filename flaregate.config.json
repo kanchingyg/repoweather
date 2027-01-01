@@ -1,0 +1,7 @@
+{
+  "sources": ["src/**/*.ts"],
+  "tests": ["test/**/*.test.ts"],
+  "workerTests": [],
+  "testRunner": "auto",
+  "lint": "biome"
+}

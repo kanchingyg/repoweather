@@ -1,0 +1,32 @@
+{
+  "name": "repoweather",
+  "version": "0.1.0",
+  "description": "Local-first dependency intelligence CLI",
+  "type": "module",
+  "bin": {
+    "repoweather": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun build src/cli.ts --target bun --outfile dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "bun test ./test",
+    "test:integration": "bun test ./test/integration",
+    "flaregate": "npx -y --package=github:kanchingyg/flaregate#3eb52cc71c8b flaregate",
+    "check": "bun run --silent flaregate -- check",
+    "ship": "bun run --silent flaregate -- ship"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/bun": "latest",
+    "@types/node": "^22",
+    "typescript": "7.0.2"
+  }
+}

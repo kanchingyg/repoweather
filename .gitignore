@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.repoweather/
+.cache/
+*.bak
+*.bak.*
+.DS_Store
