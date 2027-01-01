@@ -110,4 +110,114 @@ describe("Store", () => {
       store.close();
     }
   });
+
+  test("appends vulnerability records, queries, and matches and reads the latest query", () => {
+    const store = openStore(":memory:");
+    try {
+      const recordInput = {
+        osvId: "GHSA-test-0001",
+        observedAt: "2027-01-01T00:00:00.000Z",
+        modified: "2026-12-01T00:00:00.000Z",
+        withdrawnAt: null,
+        summary: "Test vulnerability",
+        aliases: ["CVE-2026-0001"],
+        severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N" }],
+        sourceUrl: "https://api.osv.dev/v1/vulns/GHSA-test-0001",
+        rawJson: '{"id":"GHSA-test-0001"}',
+      };
+      const firstRecord = store.insertVulnerabilityRecord(recordInput);
+      const secondRecord = store.insertVulnerabilityRecord({
+        ...recordInput,
+        observedAt: "2027-01-02T00:00:00.000Z",
+        summary: "Updated summary",
+      });
+      expect(secondRecord).not.toBe(firstRecord);
+      const recordCount = store.db
+        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM vulnerability_records")
+        .get();
+      expect(recordCount?.count).toBe(2);
+      expect(store.getVulnerabilityRecord(firstRecord)).toMatchObject({
+        osvId: "GHSA-test-0001",
+        summary: "Test vulnerability",
+        aliases: ["CVE-2026-0001"],
+        severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N" }],
+      });
+      expect(store.getVulnerabilityRecord(secondRecord)?.summary).toBe("Updated summary");
+
+      const evidence = [{ kind: "version-list", explanation: "listed" }];
+      store.insertVulnerabilityQuery({
+        ecosystem: "npm",
+        name: "foo",
+        version: "1.0.0",
+        observedAt: "2027-01-01T00:00:00.000Z",
+        status: "ok",
+        sourceUrl: "https://api.osv.dev/v1/querybatch",
+        responseJson: "{}",
+        error: null,
+        matches: [
+          {
+            vulnerabilityRecordId: firstRecord,
+            osvId: "GHSA-test-0001",
+            evidence,
+            sourceUrl: recordInput.sourceUrl,
+          },
+        ],
+      });
+      store.insertVulnerabilityQuery({
+        ecosystem: "npm",
+        name: "foo",
+        version: "1.0.0",
+        observedAt: "2027-01-02T00:00:00.000Z",
+        status: "error",
+        sourceUrl: "https://api.osv.dev/v1/querybatch",
+        responseJson: "null",
+        error: "HTTP 500",
+        matches: [],
+      });
+      store.insertVulnerabilityQuery({
+        ecosystem: "npm",
+        name: "foo",
+        version: "1.0.0",
+        observedAt: "2027-01-03T00:00:00.000Z",
+        status: "ok",
+        sourceUrl: "https://api.osv.dev/v1/querybatch",
+        responseJson: "{}",
+        error: null,
+        matches: [
+          {
+            vulnerabilityRecordId: secondRecord,
+            osvId: "GHSA-test-0001",
+            evidence,
+            sourceUrl: recordInput.sourceUrl,
+          },
+        ],
+      });
+
+      const latest = store.getLatestVulnerabilityQuery("npm", "foo", "1.0.0");
+      expect(latest).toMatchObject({
+        observedAt: "2027-01-03T00:00:00.000Z",
+        status: "ok",
+        error: null,
+      });
+      expect(latest?.matches).toHaveLength(1);
+      expect(latest?.matches[0]).toMatchObject({
+        osvId: "GHSA-test-0001",
+        observedAt: "2027-01-03T00:00:00.000Z",
+        sourceUrl: recordInput.sourceUrl,
+      });
+      expect(JSON.parse(latest?.matches[0]?.evidenceJson ?? "null")).toEqual(evidence);
+      expect(latest?.matches[0]?.record.summary).toBe("Updated summary");
+      expect(store.getLatestVulnerabilityQuery("npm", "foo", "9.9.9")).toBeNull();
+      const queryCount = store.db
+        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM vulnerability_queries")
+        .get();
+      expect(queryCount?.count).toBe(3);
+      const matchCount = store.db
+        .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM vulnerability_matches")
+        .get();
+      expect(matchCount?.count).toBe(2);
+    } finally {
+      store.close();
+    }
+  });
 });

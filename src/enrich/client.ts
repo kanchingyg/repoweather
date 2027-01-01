@@ -1,6 +1,7 @@
 export const USER_AGENT = "RepoWeather/0.1 (+https://github.com/kanchingyg/repoweather)";
 export const DEFAULT_PACKAGES_API = "https://packages.ecosyste.ms/api/v1";
 export const DEFAULT_REPOS_API = "https://repos.ecosyste.ms/api/v1";
+export const DEFAULT_OSV_API = "https://api.osv.dev/v1";
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -26,6 +27,7 @@ export interface HttpClientOptions {
   fetch?: FetchLike;
   packagesBase?: string;
   reposBase?: string;
+  osvBase?: string;
   attempts?: number;
   retryBaseMs?: number;
   sleep?: (milliseconds: number) => Promise<void>;
@@ -40,6 +42,7 @@ export class HttpClient {
   readonly fetch: FetchLike;
   readonly packagesBase: string;
   readonly reposBase: string;
+  readonly osvBase: string;
   readonly attempts: number;
   readonly retryBaseMs: number;
   readonly sleep: (milliseconds: number) => Promise<void>;
@@ -57,6 +60,11 @@ export class HttpClient {
       process.env.REPOWEATHER_REPOS_API_BASE ??
       DEFAULT_REPOS_API
     ).replace(/\/$/, "");
+    this.osvBase = (
+      options.osvBase ??
+      process.env.REPOWEATHER_OSV_API_BASE ??
+      DEFAULT_OSV_API
+    ).replace(/\/$/, "");
     this.attempts = Math.max(1, options.attempts ?? 3);
     this.retryBaseMs = options.retryBaseMs ?? 250;
     this.sleep = options.sleep ?? sleep;
@@ -64,15 +72,35 @@ export class HttpClient {
   }
 
   async getJson(url: string): Promise<HttpResult> {
+    return this.requestJson(url, "GET", undefined, true);
+  }
+
+  async postJson(url: string, payload: unknown): Promise<HttpResult> {
+    return this.requestJson(url, "POST", JSON.stringify(payload), false);
+  }
+
+  private async requestJson(
+    url: string,
+    method: "GET" | "POST",
+    body: string | undefined,
+    allow404: boolean,
+  ): Promise<HttpResult> {
     let lastError: HttpError | null = null;
 
     for (let attempt = 1; attempt <= this.attempts; attempt++) {
       try {
+        const headers: Record<string, string> = {
+          Accept: "application/json",
+          "User-Agent": this.userAgent,
+        };
+        if (body !== undefined) headers["Content-Type"] = "application/json";
         const response = await this.fetch(url, {
-          headers: { Accept: "application/json", "User-Agent": this.userAgent },
+          method,
+          headers,
+          body,
           signal: AbortSignal.timeout(20_000),
         });
-        const body = await response.text();
+        const responseBody = await response.text();
         const retryable = response.status === 429 || response.status >= 500;
         if (retryable && attempt < this.attempts) {
           lastError = new HttpError(`HTTP ${response.status} from ${url}`, response.status, url);
@@ -84,18 +112,18 @@ export class HttpClient {
           await this.sleep(waitMs);
           continue;
         }
-        if (!response.ok && response.status !== 404) {
+        if (!response.ok && !(allow404 && response.status === 404)) {
           throw new HttpError(`HTTP ${response.status} from ${url}`, response.status, url);
         }
         let json: unknown = null;
-        if (response.ok && body.length > 0) {
+        if (response.ok && responseBody.length > 0) {
           try {
-            json = JSON.parse(body);
+            json = JSON.parse(responseBody);
           } catch {
             throw new HttpError(`Invalid JSON from ${url}`, response.status, url);
           }
         }
-        return { status: response.status, body, json, url };
+        return { status: response.status, body: responseBody, json, url };
       } catch (error) {
         if (error instanceof HttpError) {
           if (attempt < this.attempts && (error.status === null || error.status >= 500)) {

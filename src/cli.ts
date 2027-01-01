@@ -11,7 +11,7 @@ Usage: repoweather <command> [options]
 
 Commands:
   scan [path]       Scan package.json and bun.lock into a local snapshot
-  enrich            Fetch package and upstream repository metadata
+  enrich            Fetch package, repository, and OSV vulnerability metadata
   report            Show inventory, findings, and changes since the previous scan
 
 Options:
@@ -128,7 +128,9 @@ async function main(): Promise<number> {
       console.log(
         flags.has("json") ? JSON.stringify(result, null, 2) : formatEnrichSummary(result),
       );
-      return result.packages.errors + result.repositories.errors > 0 ? 1 : 0;
+      return result.packages.errors + result.repositories.errors + result.vulnerabilities.errors > 0
+        ? 1
+        : 0;
     }
 
     if (command === "report") {

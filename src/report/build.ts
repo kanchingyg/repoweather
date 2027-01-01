@@ -5,11 +5,22 @@ import type {
   Store,
   StoredEdge,
   StoredPackage,
+  VulnerabilitySeverity,
 } from "../db/store.ts";
 import { parseRepositoryUrl } from "../enrich/repos.ts";
+import type { OsvRangeEvent, VersionMatchEvidence } from "../osv/match.ts";
+import { osvAdvisoryUrl } from "../osv/records.ts";
 import { daysSince } from "../util/time.ts";
+import {
+  assessPlatform,
+  detectPlatform,
+  type PlatformInfo,
+  type PlatformStatus,
+} from "./platform.ts";
 
 export const STALE_DAYS = 180;
+
+export type VersionStatus = "outdated" | "current" | "ahead" | "unknown";
 
 export type MetadataStatus =
   | "not-enriched"
@@ -45,10 +56,12 @@ export interface ReportPackage {
   os: string[];
   cpu: string[];
   libc: string[];
+  platformStatus: PlatformStatus;
+  platformReasons: string[];
   license: string | null;
   latestVersion: string | null;
   latestReleasePublishedAt: string | null;
-  outdated: boolean | null;
+  versionStatus: VersionStatus;
   metadataStatus: MetadataStatus;
   upstream: ReportUpstream | null;
 }
@@ -104,8 +117,25 @@ export interface UnresolvedEdgeFinding {
   type: string;
 }
 
+export interface VulnerabilityFinding {
+  osvId: string;
+  ecosystem: string;
+  name: string;
+  version: string;
+  platformStatus: PlatformStatus;
+  aliases: string[];
+  summary: string | null;
+  severity: VulnerabilitySeverity[];
+  evidence: VersionMatchEvidence[];
+  observedAt: string;
+  sourceUrl: string;
+  advisoryUrl: string;
+  querySourceUrl: string;
+}
+
 export interface ReportFindings {
   outdated: Array<{ name: string; version: string; latestVersion: string }>;
+  vulnerabilities: VulnerabilityFinding[];
   maintenance: MaintenanceFinding[];
   missingMetadata: MissingMetadataFinding[];
   unresolvedEdges: UnresolvedEdgeFinding[];
@@ -113,6 +143,7 @@ export interface ReportFindings {
 
 export interface ReportModel {
   generatedAt: string;
+  platform: PlatformInfo;
   project: { name: string; rootPath: string; ecosystem: string };
   scan: {
     id: number;
@@ -129,6 +160,10 @@ export interface ReportModel {
     direct: number;
     transitiveOnly: number;
     outdated: number;
+    outdatedNotApplicable: number;
+    platformIncompatible: number;
+    platformUnknown: number;
+    vulnerabilities: number;
     maintenanceSignals: number;
     missingMetadata: number;
     unresolvedEdges: number;
@@ -144,6 +179,47 @@ function compareSemver(current: string, latest: string): number | null {
     return Bun.semver.order(current, latest);
   } catch {
     return null;
+  }
+}
+
+function versionStatusFor(current: string, latest: string | null): VersionStatus {
+  if (latest === null) return "unknown";
+  const order = compareSemver(current, latest);
+  if (order === null) return "unknown";
+  if (order < 0) return "outdated";
+  if (order > 0) return "ahead";
+  return "current";
+}
+
+function parseEvidence(json: string): VersionMatchEvidence[] {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (!Array.isArray(value)) return [];
+    const evidence: VersionMatchEvidence[] = [];
+    for (const item of value) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const candidate = item as Record<string, unknown>;
+      if (candidate.kind !== "version-list" && candidate.kind !== "range") continue;
+      if (typeof candidate.explanation !== "string") continue;
+      const entry: VersionMatchEvidence = {
+        kind: candidate.kind,
+        explanation: candidate.explanation,
+      };
+      if (typeof candidate.rangeType === "string") entry.rangeType = candidate.rangeType;
+      if (typeof candidate.matchedVersion === "string") {
+        entry.matchedVersion = candidate.matchedVersion;
+      }
+      if (Array.isArray(candidate.events)) {
+        entry.events = candidate.events.filter(
+          (event): event is OsvRangeEvent =>
+            typeof event === "object" && event !== null && !Array.isArray(event),
+        );
+      }
+      evidence.push(entry);
+    }
+    return evidence;
+  } catch {
+    return [];
   }
 }
 
@@ -262,7 +338,11 @@ function unresolvedEdges(edges: StoredEdge[]): UnresolvedEdgeFinding[] {
     }));
 }
 
-export function buildReport(store: Store, now = new Date()): ReportModel {
+export function buildReport(
+  store: Store,
+  now = new Date(),
+  host: PlatformInfo = detectPlatform(),
+): ReportModel {
   const scan = store.getLatestScan();
   if (!scan) throw new Error('No scans found. Run "repoweather scan ." first.');
   const packages = store.getPackages(scan.id);
@@ -297,13 +377,8 @@ export function buildReport(store: Store, now = new Date()): ReportModel {
     }
 
     const latestVersion = pkgObservation?.latestReleaseVersion ?? null;
-    const outdated =
-      latestVersion === null
-        ? null
-        : (() => {
-            const order = compareSemver(pkg.version, latestVersion);
-            return order === null ? null : order < 0;
-          })();
+    const versionStatus = versionStatusFor(pkg.version, latestVersion);
+    const platform = assessPlatform(pkg, host);
 
     const upstream: ReportUpstream | null = repositoryRef
       ? {
@@ -335,10 +410,12 @@ export function buildReport(store: Store, now = new Date()): ReportModel {
       os: pkg.os,
       cpu: pkg.cpu,
       libc: pkg.libc,
+      platformStatus: platform.status,
+      platformReasons: platform.reasons,
       license: pkgObservation?.licenses ?? null,
       latestVersion,
       latestReleasePublishedAt: pkgObservation?.latestReleasePublishedAt ?? null,
-      outdated,
+      versionStatus,
       metadataStatus: metadataStatus(pkgObservation, repoObservation),
       upstream,
     };
@@ -347,9 +424,44 @@ export function buildReport(store: Store, now = new Date()): ReportModel {
   const outdated = reportPackages
     .filter(
       (pkg): pkg is ReportPackage & { latestVersion: string } =>
-        pkg.outdated === true && pkg.latestVersion !== null,
+        pkg.versionStatus === "outdated" &&
+        pkg.platformStatus === "applicable" &&
+        pkg.latestVersion !== null,
     )
     .map((pkg) => ({ name: pkg.name, version: pkg.version, latestVersion: pkg.latestVersion }));
+  const outdatedNotApplicable = reportPackages.filter(
+    (pkg) => pkg.versionStatus === "outdated" && pkg.platformStatus !== "applicable",
+  ).length;
+
+  const vulnerabilityFindings: VulnerabilityFinding[] = [];
+  const seenVulnerabilityPackages = new Set<string>();
+  for (const pkg of reportPackages) {
+    const identity = `${pkg.ecosystem}:${pkg.name}@${pkg.version}`;
+    if (seenVulnerabilityPackages.has(identity)) continue;
+    seenVulnerabilityPackages.add(identity);
+    const query = store.getLatestVulnerabilityQuery(pkg.ecosystem, pkg.name, pkg.version);
+    if (query?.status !== "ok") continue;
+    for (const match of query.matches) {
+      if (match.record.withdrawnAt !== null) continue;
+      const evidence = parseEvidence(match.evidenceJson);
+      if (evidence.length === 0) continue;
+      vulnerabilityFindings.push({
+        osvId: match.osvId,
+        ecosystem: pkg.ecosystem,
+        name: pkg.name,
+        version: pkg.version,
+        platformStatus: pkg.platformStatus,
+        aliases: match.record.aliases,
+        summary: match.record.summary,
+        severity: match.record.severity,
+        evidence,
+        observedAt: match.observedAt,
+        sourceUrl: match.sourceUrl || match.record.sourceUrl,
+        advisoryUrl: osvAdvisoryUrl(match.osvId),
+        querySourceUrl: query.sourceUrl,
+      });
+    }
+  }
 
   const maintenance: MaintenanceFinding[] = [];
   const missingMetadata: MissingMetadataFinding[] = [];
@@ -396,9 +508,14 @@ export function buildReport(store: Store, now = new Date()): ReportModel {
     (pkg) => pkg.metadataStatus === "not-enriched",
   ).length;
   const direct = reportPackages.filter((pkg) => pkg.direct).length;
+  const platformIncompatible = reportPackages.filter(
+    (pkg) => pkg.platformStatus === "incompatible",
+  ).length;
+  const platformUnknown = reportPackages.filter((pkg) => pkg.platformStatus === "unknown").length;
 
   return {
     generatedAt: now.toISOString(),
+    platform: host,
     project: {
       name: scan.projectName,
       rootPath: scan.projectRoot,
@@ -419,13 +536,23 @@ export function buildReport(store: Store, now = new Date()): ReportModel {
       direct,
       transitiveOnly: reportPackages.length - direct,
       outdated: outdated.length,
+      outdatedNotApplicable,
+      platformIncompatible,
+      platformUnknown,
+      vulnerabilities: vulnerabilityFindings.length,
       maintenanceSignals: maintenance.length,
       missingMetadata: missingMetadata.length,
       unresolvedEdges: unresolved.length,
       notEnrichedPackages,
     },
     packages: reportPackages,
-    findings: { outdated, maintenance, missingMetadata, unresolvedEdges: unresolved },
+    findings: {
+      outdated,
+      vulnerabilities: vulnerabilityFindings,
+      maintenance,
+      missingMetadata,
+      unresolvedEdges: unresolved,
+    },
     changes: buildChanges(store, scan, packages),
   };
 }

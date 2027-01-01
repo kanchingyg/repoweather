@@ -2,9 +2,10 @@
 
 Local-first dependency intelligence CLI for TypeScript/Bun projects. Scans a project's
 `package.json` and `bun.lock`, stores snapshots in SQLite, enriches packages and upstream
-repositories from ecosyste.ms, and reports what changed between scans.
+repositories from ecosyste.ms, queries OSV for vulnerabilities, and reports what changed between
+scans.
 
-No risk scores and no ML predictions. The current MVP reports facts and signals only.
+No risk scores and no ML predictions. Reports contain facts and signals only.
 
 ## Stack
 
@@ -32,19 +33,28 @@ The default database is `.repoweather/repoweather.db` inside the scanned project
 - `scan` is offline and reads `package.json` and `bun.lock` (lockfileVersion 1-3). It records
   resolved versions, dependency edges, direct/transitive classification, dependency types,
   optional and peer edges, and OS/CPU/libc restrictions. Every scan is appended.
-- `enrich` is the only network stage. It queries ecosyste.ms with a descriptive User-Agent and
-  appends package and repository observations with source URLs and raw responses. It does not
-  overwrite earlier observations.
-- `report` shows direct dependencies, outdated versions, upstream maintenance signals
-  (archived repositories, no push in 180+ days), missing metadata, unresolved edges, and
-  package changes since the previous scan.
+- `enrich` is the only network stage. It queries ecosyste.ms and OSV with a descriptive
+  User-Agent and appends package, repository, and vulnerability observations with source URLs
+  and raw responses. It does not overwrite earlier observations. Set
+  `REPOWEATHER_PACKAGES_API_BASE`, `REPOWEATHER_REPOS_API_BASE`, or `REPOWEATHER_OSV_API_BASE`
+  to override endpoints for testing or local mirrors.
+- `report` shows direct dependencies, platform-aware outdated versions, OSV vulnerability
+  matches with evidence, upstream maintenance signals (archived repositories, no push in 180+
+  days), missing metadata, unresolved edges, and package changes since the previous scan.
+  Outdated findings exclude packages incompatible with (or not verifiable for) the current host;
+  the full inventory keeps them with platform status and reasons.
 
-## MVP limits
+## Current limits
 
 - Only Bun lockfiles (`bun.lock`) and the npm registry ecosystem are supported.
-- Vulnerability matching, license policy scoring, and ML are intentionally out of scope.
-- ecosyste.ms data is CC-BY-SA-4.0. Review attribution and share-alike obligations before
-  commercial use.
+- OSV matching evaluates `SEMVER` and npm `ECOSYSTEM` ranges plus explicit affected versions.
+  `GIT` ranges are not evaluated locally; withdrawn advisories are excluded. Advisory severities
+  are displayed as published by OSV, not converted into risk scores.
+- Platform checks cover `os`, `cpu`, and `libc` constraints on the current host. Non-Linux hosts
+  report `libc: null`, so packages requiring a specific libc can evaluate as `unknown`.
+- License policy scoring and ML are intentionally out of scope.
+- ecosyste.ms data is CC-BY-SA-4.0. OSV records keep their source and advisory URLs; review
+  upstream database attribution before commercial use.
 
 ## Development
 

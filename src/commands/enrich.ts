@@ -1,11 +1,21 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { openStore, type ScanRecord } from "../db/store.ts";
+import {
+  openStore,
+  type ScanRecord,
+  type StoredPackage,
+  type VulnerabilityMatchInput,
+} from "../db/store.ts";
 import { HttpClient } from "../enrich/client.ts";
 import { lookupPackage } from "../enrich/packages.ts";
 import { lookupRepository, parseRepositoryUrl, type RepositoryRef } from "../enrich/repos.ts";
+import { matchOsvVulnerability } from "../osv/match.ts";
+import { queryBatchUrl, queryOsvBatch } from "../osv/query.ts";
+import { lookupOsvVulnerability, type OsvRecordLookup } from "../osv/records.ts";
 import { defaultDbPath } from "../util/paths.ts";
 import { nowIso } from "../util/time.ts";
+
+export const OSV_BATCH_SIZE = 100;
 
 export interface EnrichOptions {
   dbPath?: string;
@@ -21,13 +31,25 @@ export interface EnrichCounts {
   errors: number;
 }
 
+export interface VulnerabilityEnrichCounts {
+  queried: number;
+  matches: number;
+  vulnerablePackages: number;
+  errors: number;
+}
+
 export interface EnrichResult {
   scan: ScanRecord;
   dbPath: string;
   packages: EnrichCounts;
   repositories: EnrichCounts;
+  vulnerabilities: VulnerabilityEnrichCounts;
   errors: string[];
 }
+
+type CachedVulnerabilityRecord =
+  | { ok: true; lookup: OsvRecordLookup; recordId: number }
+  | { ok: false; error: string };
 
 export function resolveExistingDbPath(dbFlag: string | undefined, cwd: string): string {
   const dbPath = dbFlag ? resolve(cwd, dbFlag) : defaultDbPath(resolve(cwd));
@@ -50,8 +72,9 @@ export async function runEnrich(options: EnrichOptions = {}): Promise<EnrichResu
     const scan = store.getLatestScan();
     if (!scan) throw new Error('No scans found. Run "repoweather scan ." first.');
 
+    const scannedPackages = store.getPackages(scan.id);
     const uniquePackages = new Map<string, { ecosystem: string; name: string }>();
-    for (const pkg of store.getPackages(scan.id)) {
+    for (const pkg of scannedPackages) {
       uniquePackages.set(`${pkg.ecosystem}:${pkg.name}`, {
         ecosystem: pkg.ecosystem,
         name: pkg.name,
@@ -105,6 +128,14 @@ export async function runEnrich(options: EnrichOptions = {}): Promise<EnrichResu
       }
     }
 
+    const vulnerabilities = await enrichVulnerabilities(
+      store,
+      client,
+      scannedPackages,
+      now,
+      errors,
+    );
+
     store.recordEnrichmentRun({
       scanId: scan.id,
       startedAt,
@@ -119,10 +150,155 @@ export async function runEnrich(options: EnrichOptions = {}): Promise<EnrichResu
       repoErrors: repositories.errors,
     });
 
-    return { scan, dbPath, packages, repositories, errors };
+    return { scan, dbPath, packages, repositories, vulnerabilities, errors };
   } finally {
     store.close();
   }
+}
+
+async function enrichVulnerabilities(
+  store: ReturnType<typeof openStore>,
+  client: HttpClient,
+  packages: StoredPackage[],
+  now: () => string,
+  errors: string[],
+): Promise<VulnerabilityEnrichCounts> {
+  const counts: VulnerabilityEnrichCounts = {
+    queried: 0,
+    matches: 0,
+    vulnerablePackages: 0,
+    errors: 0,
+  };
+  const uniqueVersions = new Map<string, { ecosystem: string; name: string; version: string }>();
+  for (const pkg of packages) {
+    uniqueVersions.set(`${pkg.ecosystem}:${pkg.name}@${pkg.version}`, {
+      ecosystem: pkg.ecosystem,
+      name: pkg.name,
+      version: pkg.version,
+    });
+  }
+  const queries = [...uniqueVersions.values()];
+  counts.queried = queries.length;
+  const recordCache = new Map<string, CachedVulnerabilityRecord>();
+
+  const loadRecord = async (osvId: string): Promise<CachedVulnerabilityRecord> => {
+    const cached = recordCache.get(osvId);
+    if (cached) return cached;
+    try {
+      const lookup = await lookupOsvVulnerability(client, osvId);
+      if (!lookup) {
+        const entry: CachedVulnerabilityRecord = {
+          ok: false,
+          error: `OSV record ${osvId} not found`,
+        };
+        recordCache.set(osvId, entry);
+        return entry;
+      }
+      const recordId = store.insertVulnerabilityRecord({
+        osvId: lookup.record.osvId,
+        observedAt: now(),
+        modified: lookup.record.modified,
+        withdrawnAt: lookup.record.withdrawnAt,
+        summary: lookup.record.summary,
+        aliases: lookup.record.aliases,
+        severity: lookup.record.severity,
+        sourceUrl: lookup.sourceUrl,
+        rawJson: lookup.rawJson,
+      });
+      const entry: CachedVulnerabilityRecord = { ok: true, lookup, recordId };
+      recordCache.set(osvId, entry);
+      return entry;
+    } catch (error) {
+      const entry: CachedVulnerabilityRecord = { ok: false, error: errorMessage(error) };
+      recordCache.set(osvId, entry);
+      return entry;
+    }
+  };
+
+  for (let offset = 0; offset < queries.length; offset += OSV_BATCH_SIZE) {
+    const chunk = queries.slice(offset, offset + OSV_BATCH_SIZE);
+    try {
+      const results = await queryOsvBatch(client, chunk);
+      for (const result of results) {
+        const { query } = result;
+        const observedAt = now();
+        try {
+          const matches: VulnerabilityMatchInput[] = [];
+          for (const ref of result.vulns) {
+            const cached = await loadRecord(ref.id);
+            if (!cached.ok) throw new Error(`vulnerability ${ref.id}: ${cached.error}`);
+            if (cached.lookup.record.withdrawnAt !== null) continue;
+            const evidence = matchOsvVulnerability(
+              query.ecosystem,
+              query.name,
+              query.version,
+              cached.lookup.raw,
+            );
+            if (evidence.length === 0) continue;
+            matches.push({
+              vulnerabilityRecordId: cached.recordId,
+              osvId: ref.id,
+              evidence,
+              sourceUrl: cached.lookup.sourceUrl,
+            });
+          }
+          store.insertVulnerabilityQuery({
+            ecosystem: query.ecosystem,
+            name: query.name,
+            version: query.version,
+            observedAt,
+            status: "ok",
+            sourceUrl: result.sourceUrl,
+            responseJson: result.rawJson,
+            error: null,
+            matches,
+          });
+          if (matches.length > 0) {
+            counts.matches += matches.length;
+            counts.vulnerablePackages++;
+          }
+        } catch (error) {
+          counts.errors++;
+          const message = errorMessage(error);
+          errors.push(
+            `vulnerability ${query.ecosystem}/${query.name}@${query.version}: ${message}`,
+          );
+          store.insertVulnerabilityQuery({
+            ecosystem: query.ecosystem,
+            name: query.name,
+            version: query.version,
+            observedAt,
+            status: "error",
+            sourceUrl: result.sourceUrl,
+            responseJson: result.rawJson,
+            error: message,
+            matches: [],
+          });
+        }
+      }
+    } catch (error) {
+      const message = errorMessage(error);
+      const sourceUrl = queryBatchUrl(client);
+      const observedAt = now();
+      for (const query of chunk) {
+        counts.errors++;
+        errors.push(`vulnerability ${query.ecosystem}/${query.name}@${query.version}: ${message}`);
+        store.insertVulnerabilityQuery({
+          ecosystem: query.ecosystem,
+          name: query.name,
+          version: query.version,
+          observedAt,
+          status: "error",
+          sourceUrl,
+          responseJson: "null",
+          error: message,
+          matches: [],
+        });
+      }
+    }
+  }
+
+  return counts;
 }
 
 function errorMessage(error: unknown): string {
@@ -132,10 +308,12 @@ function errorMessage(error: unknown): string {
 export function formatEnrichSummary(result: EnrichResult): string {
   const p = result.packages;
   const r = result.repositories;
+  const v = result.vulnerabilities;
   const lines = [
     `Enriched scan of ${result.scan.projectName}`,
     `  packages: ${p.queried} queried, ${p.found} found, ${p.missing} missing, ${p.errors} errors`,
     `  repositories: ${r.queried} queried, ${r.found} found, ${r.missing} missing, ${r.errors} errors`,
+    `  vulnerabilities: ${v.queried} package versions queried, ${v.matches} matches in ${v.vulnerablePackages} packages, ${v.errors} errors`,
   ];
   if (result.errors.length > 0) {
     lines.push(`  errors: ${result.errors.length}`);

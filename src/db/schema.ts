@@ -125,6 +125,41 @@ CREATE TABLE IF NOT EXISTS enrichment_runs (
   repo_errors INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS vulnerability_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  osv_id TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  modified TEXT,
+  withdrawn_at TEXT,
+  summary TEXT,
+  aliases_json TEXT NOT NULL,
+  severity_json TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  raw_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vulnerability_queries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ecosystem TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+  source_url TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vulnerability_matches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  query_id INTEGER NOT NULL REFERENCES vulnerability_queries(id) ON DELETE CASCADE,
+  vulnerability_record_id INTEGER NOT NULL REFERENCES vulnerability_records(id),
+  osv_id TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  source_url TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scans_project ON scans(project_id, id);
 CREATE INDEX IF NOT EXISTS idx_scan_packages_package ON scan_packages(package_id);
 CREATE INDEX IF NOT EXISTS idx_edges_scan ON edges(scan_id);
@@ -132,4 +167,9 @@ CREATE INDEX IF NOT EXISTS idx_package_observations_name
   ON package_observations(ecosystem, name, id);
 CREATE INDEX IF NOT EXISTS idx_repo_observations_repo
   ON repo_observations(repository_id, id);
+CREATE INDEX IF NOT EXISTS idx_vulnerability_records_osv ON vulnerability_records(osv_id, id);
+CREATE INDEX IF NOT EXISTS idx_vulnerability_queries_package
+  ON vulnerability_queries(ecosystem, name, version, id);
+CREATE INDEX IF NOT EXISTS idx_vulnerability_matches_query
+  ON vulnerability_matches(query_id, id);
 `;

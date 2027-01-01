@@ -17,7 +17,16 @@ function packageLine(pkg: ReportPackage, showDirect: boolean): string {
   if (showDirect && pkg.direct) parts.push("direct");
   if (!showDirect && !pkg.direct) parts.push("transitive");
   if (pkg.dependencyTypes.length > 0) parts.push(pkg.dependencyTypes.join("+"));
-  if (pkg.outdated) parts.push(`outdated -> ${pkg.latestVersion}`);
+  if (pkg.platformStatus !== "applicable") {
+    const reasons = pkg.platformReasons.length > 0 ? ` (${pkg.platformReasons.join("; ")})` : "";
+    parts.push(`platform ${pkg.platformStatus}${reasons}`);
+  }
+  if (pkg.versionStatus === "outdated") {
+    const suffix = pkg.platformStatus === "applicable" ? "" : " (not applicable)";
+    parts.push(`outdated -> ${pkg.latestVersion}${suffix}`);
+  } else if (pkg.versionStatus === "ahead") {
+    parts.push(`ahead of ${pkg.latestVersion}`);
+  }
   if (pkg.license) parts.push(pkg.license);
   if (pkg.upstream) {
     parts.push(`${pkg.upstream.host}/${pkg.upstream.fullName}`);
@@ -32,11 +41,13 @@ function packageLine(pkg: ReportPackage, showDirect: boolean): string {
 }
 
 export function renderReport(report: ReportModel, options: RenderOptions = { all: false }): string {
-  const { counts, findings, changes } = report;
+  const { counts, findings, changes, platform } = report;
+  const libc = platform.libc ? ` · libc ${platform.libc}` : "";
   const lines = [
     `RepoWeather report — ${report.project.name}`,
     `${report.project.rootPath}`,
     `Scan #${report.scan.id} · ${report.scan.scannedAt} · ${report.scan.lockfilePath} v${report.scan.lockfileVersion}`,
+    `Host platform: ${platform.os}/${platform.cpu}${libc}`,
     `${counts.packages} packages (${counts.direct} direct, ${counts.transitiveOnly} transitive-only) · ${report.scan.edgeCount} edges`,
   ];
 
@@ -54,10 +65,38 @@ export function renderReport(report: ReportModel, options: RenderOptions = { all
   if (direct.length === 0) lines.push("  none");
   for (const pkg of direct) lines.push(packageLine(pkg, true));
 
-  if (findings.outdated.length > 0) {
+  if (findings.outdated.length > 0 || counts.outdatedNotApplicable > 0) {
     lines.push("", `Outdated (${findings.outdated.length})`);
     for (const item of findings.outdated) {
       lines.push(`  ${item.name}@${item.version} -> ${item.latestVersion}`);
+    }
+    if (counts.outdatedNotApplicable > 0) {
+      lines.push(
+        `  ${counts.outdatedNotApplicable} outdated package(s) not applicable to this host suppressed (see package inventory).`,
+      );
+    }
+  }
+
+  if (findings.vulnerabilities.length > 0) {
+    lines.push("", `Vulnerabilities (${findings.vulnerabilities.length})`);
+    for (const item of findings.vulnerabilities) {
+      const aliases = item.aliases.length > 0 ? ` · ${item.aliases.join(", ")}` : "";
+      const platformNote =
+        item.platformStatus !== "applicable" ? ` · platform ${item.platformStatus}` : "";
+      const summary = item.summary ? ` · ${item.summary}` : "";
+      lines.push(
+        `  ${item.name}@${item.version} · ${item.osvId}${aliases}${platformNote}${summary}`,
+      );
+      for (const evidence of item.evidence) {
+        lines.push(`    match: ${evidence.explanation}`);
+      }
+      if (item.severity.length > 0) {
+        const severity = item.severity.map((entry) => `${entry.type} ${entry.score}`).join("; ");
+        lines.push(`    severity: ${severity}`);
+      }
+      lines.push(
+        `    source: ${item.sourceUrl} · ${item.advisoryUrl} · observed ${item.observedAt}`,
+      );
     }
   }
 

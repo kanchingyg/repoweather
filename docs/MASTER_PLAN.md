@@ -1,6 +1,6 @@
 # RepoWeather Master Plan
 
-Status: accepted for the first MVP
+Status: accepted; MVP delivered with platform-aware outdated detection and OSV vulnerability intelligence
 Last updated: 2027-01-01
 
 ## 1. Purpose
@@ -13,7 +13,8 @@ The first product answers:
 - What is my software made of?
 - Which direct and transitive packages do I rely on?
 - Where do those packages come from?
-- Which resolved versions are outdated, and which lack useful metadata?
+- Which resolved versions are outdated for this host platform, and which lack useful metadata?
+- Which resolved versions match OSV vulnerability advisories, with explainable match evidence?
 - Which upstream projects show maintenance signals such as archival or a long gap since the last push?
 - What changed since the previous scan?
 - Which packages should I investigate or upgrade first?
@@ -127,7 +128,7 @@ src/
   cli.ts                 argument parsing and command dispatch
   commands/
     scan.ts              local scan orchestration
-    enrich.ts            package and repository enrichment orchestration
+    enrich.ts            package, repository, and OSV enrichment orchestration
     report.ts            report data assembly and output
   lockfiles/
     types.ts             ecosystem-neutral graph types and parser contract
@@ -140,7 +141,12 @@ src/
     client.ts            Fetch client, User-Agent, retries, error types
     packages.ts          packages.ecosyste.ms adapter
     repos.ts             repos.ecosyste.ms adapter
+  osv/
+    query.ts             querybatch requests and pagination
+    records.ts           vulnerability record fetch and normalization
+    match.ts             local SEMVER/npm ECOSYSTEM range matcher
   report/
+    platform.ts          host platform detection and os/cpu/libc assessment
     build.ts             report model from stored snapshots
     render.ts            human-readable rendering
   util/
@@ -252,12 +258,24 @@ in multiple ways.
     `source_url`, `raw_json`
 - `enrichment_runs`
   - run timestamp, scan id, requested/found/missing/error counts for auditability
+- `vulnerability_records`
+  - append-only OSV advisories: `osv_id`, `observed_at`, modified/withdrawn timestamps, summary,
+    aliases JSON, published severity JSON, `source_url`, `raw_json`
+- `vulnerability_queries`
+  - per package-version observation: `ecosystem`, `name`, `version`, `observed_at`, status
+    (`ok` or `error`), `source_url`, `response_json`, error message
+- `vulnerability_matches`
+  - local match evidence linking a query to a vulnerability record: `osv_id`, `observed_at`,
+    `evidence_json`, `source_url`
 
 Observations also append rather than overwrite. Re-running enrichment adds new observations.
-Reports read the latest observation for each package name or repository.
+Reports read the latest observation for each package name or repository, and the latest
+vulnerability query for each ecosystem/name/version triple. Only `ok` queries with stored match
+evidence produce vulnerability findings; withdrawn advisories are excluded.
 
 No API field is inferred. Missing fields stay null. API payloads are stored raw beside normalized
-columns so future parsers can reprocess them.
+columns so future parsers can reprocess them. New vulnerability tables are created with
+`CREATE TABLE IF NOT EXISTS` so existing databases adopt them without altering existing columns.
 
 ## 8. Enrichment sources
 
@@ -278,14 +296,34 @@ columns so future parsers can reprocess them.
 - Store a `found = 0` observation when the API returns 404.
 - Use only documented repository fields listed above.
 
+### OSV (`api.osv.dev`)
+
+- `POST /v1/querybatch` in chunks of 100 package versions, using
+  `{ queries: [{ package: { ecosystem, name }, version }] }`.
+- Follow `next_page_token` by re-sending only the paginated queries with their `page_token`, then
+  merge vulnerability references per query.
+- Fetch full records with `GET /v1/vulns/{id}`; cache them within a run and store raw JSON.
+- Apply a local evidence gate before storing a match:
+  - skip withdrawn advisories;
+  - match exact ecosystem and package name, or package wildcard `*`;
+  - accept exact `affected.versions` membership;
+  - evaluate `SEMVER` and npm `ECOSYSTEM` ranges with OSV's event algorithm and ordering
+    (`introduced`, `last_affected`, `fixed`, `limit`), including `0` and `*` special values;
+  - skip `GIT` and unsupported ecosystem ranges.
+- Batch failures mark every query in that batch as `error`; detail-fetch failures mark affected
+  package queries as `error`; package and repository stages continue.
+- Preserve aliases and raw severity entries without computing scores.
+- Base URL override: `REPOWEATHER_OSV_API_BASE` (default `https://api.osv.dev/v1`).
+
 ### Transport rules
 
 - Send a descriptive `User-Agent`: `RepoWeather/0.1 (+https://github.com/kanchingyg/repoweather)`.
 - Retry 429 and 5xx responses a small bounded number of times.
 - Transient failures are reported as errors and do not become `found = 0` observations.
-- Enrichment deduplicates package names and repository URLs within a run.
-- Data attribution: ecosyste.ms declares its API data CC-BY-SA-4.0. RepoWeather records source URLs
-  and preserves raw payloads. Review attribution and share-alike obligations before any paid use.
+- Enrichment deduplicates package names, repository URLs, and package-version queries within a run.
+- Data attribution: ecosyste.ms declares its API data CC-BY-SA-4.0. OSV records preserve source and
+  advisory URLs. RepoWeather records source URLs and preserves raw payloads. Review attribution and
+  share-alike obligations before any paid use.
 
 ## 9. MVP scope
 
@@ -312,16 +350,25 @@ repoweather report [--all] [--json]
 - Load the latest scan for the current project.
 - Fetch package metadata for each unique package name.
 - Fetch upstream repository metadata for each unique repository URL.
-- Store timestamped observations.
-- Print counts: packages queried/found/missing/errors, repositories queried/found/missing/errors.
+- Query OSV for each unique package version and fetch matched records for local evidence.
+- Store timestamped observations, including vulnerability records, queries, and matches.
+- Print counts: packages, repositories, and vulnerability queries/matches/errors.
 - Exit non-zero only when transient errors occurred.
 
 ### `report`
 
 - Load the latest scan and latest observations.
+- Report the host platform used for applicability checks.
 - Print inventory summary and direct dependencies.
+- Classify each package with `versionStatus` (`outdated`, `current`, `ahead`, `unknown`) and
+  `platformStatus` (`applicable`, `incompatible`, `unknown`) from npm `os`/`cpu`/`libc` lists.
+  Only outdated packages applicable to this host appear in `findings.outdated`; the full
+  inventory keeps platform status and mismatch reasons, and counts report suppressed outdated
+  packages and platform-incompatible/unknown packages.
 - Print findings:
-  - outdated resolved versions (semver comparison against latest release)
+  - applicable outdated resolved versions (semver comparison against latest release)
+  - OSV vulnerability matches with aliases, summary, published severity, match evidence,
+    observation time, source URL, and advisory URL
   - archived upstream repositories
   - upstream repositories with no push in 180+ days, labelled as a maintenance signal
   - missing package or repository metadata
@@ -334,11 +381,10 @@ repoweather report [--all] [--json]
 - `--all` lists every resolved package, not only direct packages.
 - `--json` emits the complete report model for scripts and tests.
 
-### Explicitly out of MVP
+### Explicitly out of scope
 
-- Vulnerability matching. Advisories need reliable version-range matching before they can be
-  attached to resolved versions. Reporting package-wide advisories as version findings would be
-  misleading.
+- GitHub Advisory Database or other vulnerability feeds beyond OSV.
+- `GIT` commit-range vulnerability matching (requires repository history).
 - License obligations or legal scoring.
 - Non-Bun ecosystems and lockfiles.
 - Continuous monitoring daemon or SaaS dashboard.

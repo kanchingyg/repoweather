@@ -46,3 +46,49 @@ Next: initialize private repository, add the pinned Flaregate submodule, and bui
 
 Next: ecosystem adapters (npm, pnpm), vulnerability data, and eventually temporal data
 collection before any ML work.
+
+## 2027-01-01 — Platform-aware outdated detection and OSV vulnerabilities
+
+- Added `src/report/platform.ts` with injectable host `PlatformInfo { os, cpu, libc }`. Default
+  detection reads `process.platform`, `process.arch`, and on Linux the report header
+  `glibcVersionRuntime` (`glibc` when present, `musl` when a report header exists without it,
+  `null` when unavailable; non-Linux is `null`). Platform constraints
+  follow npm list semantics: positives restrict, `!value` excludes, empty list is unrestricted.
+  Any concrete mismatch makes the package `incompatible`; otherwise an unknown host value makes
+  it `unknown`; otherwise `applicable`. Mismatch reasons are kept per package.
+- Split report `outdated` into `versionStatus` (`outdated`, `current`, `ahead`, `unknown`) and
+  `platformStatus` (`applicable`, `incompatible`, `unknown`). `findings.outdated` includes only
+  outdated packages applicable to the host. Counts add `outdatedNotApplicable`,
+  `platformIncompatible`, `platformUnknown`, and `vulnerabilities`; full inventory retains all
+  packages with platform fields and reasons.
+- Added OSV integration:
+  - `POST /v1/querybatch` in batches of 100, following `next_page_token` by re-sending only the
+    paginated queries with their `page_token`; `GET /v1/vulns/{id}` loads full records.
+  - `HttpClient` gained JSON POST support and `osvBase` (`REPOWEATHER_OSV_API_BASE`).
+  - Local matcher (`src/osv/match.ts`) implements OSV's range evaluation for `SEMVER` and npm
+    `ECOSYSTEM` ranges, explicit `versions`, `limit`, and withdrawn exclusion. Event tie-break
+    order matches OSV: `introduced`, `last_affected`, `fixed`, `limit`. `GIT` and non-npm
+    `ECOSYSTEM` ranges are skipped. Matching filters exact ecosystem and package name (including
+    the `*` wildcard package).
+  - New append-only tables: `vulnerability_records` (raw/normalized advisories),
+    `vulnerability_queries` (per package version observation, ok/error, source and raw query
+    response refs), and `vulnerability_matches` (local evidence JSON and source URL). Existing DB
+    files gain the tables via `CREATE TABLE IF NOT EXISTS`; no existing columns changed.
+  - Enrichment queries unique scanned package versions, caches detail records per run, applies
+    the local evidence gate, and isolates batch/detail failures to affected package queries while
+    package/repo stages continue.
+  - Report adds traceable vulnerability findings with aliases, summary, raw severity entries,
+    match explanations, observation timestamp, OSV API source URL, and advisory URL.
+- Verification:
+  - `bun test ./test`: 53 pass, 0 fail (matcher boundaries/prereleases/limits/malformed records,
+    platform matrix, OSV pagination, SQLite append-only storage, enrich isolation, report
+    findings, platform-aware lockfile fixture).
+  - `bun run test:integration`: 7 pass, 0 fail (Flaregate 86 packages; host classification checks
+    for darwin/x64 including incompatible Linux and arm64-only packages).
+  - `bun run typecheck`, `bun run lint`, `bun run build`: pass.
+  - Live OSV smoke: lodash@4.17.20 returned 4 OSV refs, all 4 matched locally with range
+    evidence; live enrich/report on a temp project matched 4 advisories with 0 errors.
+  - Earlier live querybatch probe on pinned Flaregate returned 0 OSV matches.
+
+Next: ecosystem adapters (npm, pnpm) and temporal comparison of stored observations before any
+ML work.

@@ -65,4 +65,23 @@ describe("HttpClient", () => {
     await expect(client.getJson("https://example.test/down")).rejects.toThrow("HTTP 503");
     expect(calls).toBe(2);
   });
+
+  test("posts JSON with content type and user agent", async () => {
+    const captured: { method?: string; headers?: Headers; body?: string } = {};
+    const client = new HttpClient({
+      attempts: 1,
+      fetch: async (_input, init) => {
+        captured.method = init?.method;
+        captured.headers = new Headers(init?.headers);
+        captured.body = typeof init?.body === "string" ? init.body : undefined;
+        return Response.json({ ok: true });
+      },
+    });
+    const result = await client.postJson("https://example.test/query", { queries: [] });
+    expect(result.json).toEqual({ ok: true });
+    expect(captured.method).toBe("POST");
+    expect(captured.headers?.get("content-type")).toBe("application/json");
+    expect(captured.headers?.get("user-agent")).toBe(USER_AGENT);
+    expect(captured.body).toBe(JSON.stringify({ queries: [] }));
+  });
 });

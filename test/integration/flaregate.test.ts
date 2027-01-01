@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runScan } from "../../src/commands/scan.ts";
+import { openStore } from "../../src/db/store.ts";
 import { parseProjectLockfile } from "../../src/lockfiles/index.ts";
 import type { LockfileEdge, LockfilePackage } from "../../src/lockfiles/types.ts";
+import { buildReport } from "../../src/report/build.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const FLAREGATE_ROOT = join(REPO_ROOT, "vendor/flaregate");
@@ -147,6 +151,44 @@ describe("Flaregate real-world integration", () => {
       "@emnapi/runtime",
     ]);
     expect(peerEdges.every((edge) => edge.optional === false)).toBe(true);
+  });
+
+  test("classifies platform-specific packages on the real lockfile", async () => {
+    const base = mkdtempSync(join(tmpdir(), "repoweather-flaregate-"));
+    try {
+      const dbPath = join(base, "repoweather.db");
+      await runScan(FLAREGATE_ROOT, { dbPath, now: "2027-01-01T00:00:00.000Z" });
+      const store = openStore(dbPath);
+      try {
+        const report = buildReport(store, new Date("2027-01-01T00:00:00.000Z"), {
+          os: "darwin",
+          cpu: "x64",
+          libc: null,
+        });
+        expect(report.counts.packages).toBe(86);
+        expect(report.counts.platformIncompatible).toBeGreaterThan(0);
+        expect(report.packages.find((pkg) => pkg.name === "@biomejs/cli-darwin-x64")).toMatchObject(
+          {
+            os: ["darwin"],
+            cpu: ["x64"],
+            platformStatus: "applicable",
+            platformReasons: [],
+          },
+        );
+        const linux = report.packages.find((pkg) => pkg.name === "@biomejs/cli-linux-x64");
+        expect(linux).toMatchObject({ platformStatus: "incompatible" });
+        expect(linux?.platformReasons[0]).toContain("os: host darwin not in [linux]");
+        const arm64 = report.packages.find(
+          (pkg) => pkg.name === "@oxc-parser/binding-darwin-arm64",
+        );
+        expect(arm64).toMatchObject({ platformStatus: "incompatible" });
+        expect(arm64?.platformReasons[0]).toContain("cpu: host x64 not in [arm64]");
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   test("every resolved target points at a node in this graph", async () => {

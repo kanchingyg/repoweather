@@ -38,6 +38,9 @@ function fixtureFetch(): FetchLike {
         ]);
       }
     }
+    if (url.pathname.endsWith("/querybatch")) {
+      return Response.json({ results: [{ vulns: [] }, { vulns: [] }, { vulns: [] }] });
+    }
     if (url.pathname.endsWith("/repositories/lookup")) {
       expect(url.searchParams.get("url")).toBe("https://github.com/acme/foo");
       return Response.json({
@@ -74,6 +77,12 @@ describe("runEnrich", () => {
       const first = await runEnrich({ dbPath: project.dbPath, client, now });
       expect(first.packages).toEqual({ queried: 3, found: 2, missing: 1, errors: 0 });
       expect(first.repositories).toEqual({ queried: 1, found: 1, missing: 0, errors: 0 });
+      expect(first.vulnerabilities).toEqual({
+        queried: 3,
+        matches: 0,
+        vulnerablePackages: 0,
+        errors: 0,
+      });
       expect(first.errors).toEqual([]);
 
       const store = openStore(project.dbPath);
@@ -133,6 +142,258 @@ describe("runEnrich", () => {
     }
   });
 
+  test("records OSV matches with local evidence and skips withdrawn or mismatched records", async () => {
+    const project = makeProject();
+    try {
+      await runScan(project.root, { dbPath: project.dbPath, now: "2027-01-01T00:00:00.000Z" });
+      const requests: Array<{ method: string; url: string; body: unknown }> = [];
+      const records: Record<string, unknown> = {
+        "GHSA-foo-0001": {
+          id: "GHSA-foo-0001",
+          modified: "2026-12-01T00:00:00.000Z",
+          summary: "Foo issue",
+          aliases: ["CVE-2026-0001"],
+          severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N" }],
+          affected: [
+            {
+              package: { ecosystem: "npm", name: "foo" },
+              ranges: [{ type: "SEMVER", events: [{ introduced: "1.0.0" }, { fixed: "1.1.0" }] }],
+            },
+          ],
+        },
+        "GHSA-foo-0002": {
+          id: "GHSA-foo-0002",
+          modified: "2026-12-01T00:00:00.000Z",
+          withdrawn: "2026-12-15T00:00:00.000Z",
+          affected: [
+            {
+              package: { ecosystem: "npm", name: "foo" },
+              ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }],
+            },
+          ],
+        },
+        "GHSA-bar-0001": {
+          id: "GHSA-bar-0001",
+          modified: "2026-12-01T00:00:00.000Z",
+          affected: [
+            {
+              package: { ecosystem: "npm", name: "bar" },
+              ranges: [{ type: "SEMVER", events: [{ introduced: "2.0.0" }] }],
+            },
+          ],
+        },
+      };
+      const fetch: FetchLike = async (input, init) => {
+        const url = new URL(String(input));
+        requests.push({
+          method: init?.method ?? "GET",
+          url: url.pathname,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        });
+        if (url.pathname.endsWith("/packages/lookup")) {
+          return new Response("not found", { status: 404 });
+        }
+        if (url.pathname.endsWith("/querybatch")) {
+          return Response.json({
+            results: [
+              { vulns: [] },
+              {
+                vulns: [
+                  { id: "GHSA-foo-0001", modified: "2026-12-01T00:00:00.000Z" },
+                  { id: "GHSA-foo-0002", modified: "2026-12-01T00:00:00.000Z" },
+                ],
+              },
+              {
+                vulns: [
+                  { id: "GHSA-foo-0001", modified: "2026-12-01T00:00:00.000Z" },
+                  { id: "GHSA-bar-0001", modified: "2026-12-01T00:00:00.000Z" },
+                ],
+              },
+            ],
+          });
+        }
+        const match = url.pathname.match(/\/vulns\/([^/]+)$/);
+        if (match?.[1]) {
+          const record = records[decodeURIComponent(match[1])];
+          if (record) return Response.json(record);
+        }
+        return new Response("unexpected", { status: 500 });
+      };
+      const client = new HttpClient({
+        fetch,
+        attempts: 1,
+        osvBase: "https://osv.example.test/v1",
+      });
+      let tick = 0;
+      const now = () => `2027-01-01T00:00:0${++tick}.000Z`;
+
+      const result = await runEnrich({ dbPath: project.dbPath, client, now });
+      expect(result.packages).toEqual({ queried: 3, found: 0, missing: 3, errors: 0 });
+      expect(result.vulnerabilities).toEqual({
+        queried: 3,
+        matches: 1,
+        vulnerablePackages: 1,
+        errors: 0,
+      });
+      expect(result.errors).toEqual([]);
+
+      const batchRequest = requests.find((request) => request.url.endsWith("/querybatch"));
+      expect(batchRequest?.body).toEqual({
+        queries: [
+          { package: { ecosystem: "npm", name: "bar" }, version: "2.0.0" },
+          { package: { ecosystem: "npm", name: "foo" }, version: "1.0.0" },
+          { package: { ecosystem: "npm", name: "shared" }, version: "2.0.0" },
+        ],
+      });
+
+      const store = openStore(project.dbPath);
+      try {
+        const foo = store.getLatestVulnerabilityQuery("npm", "foo", "1.0.0");
+        expect(foo?.status).toBe("ok");
+        expect(foo?.matches).toHaveLength(1);
+        expect(foo?.matches[0]).toMatchObject({
+          osvId: "GHSA-foo-0001",
+          sourceUrl: "https://osv.example.test/v1/vulns/GHSA-foo-0001",
+        });
+        expect(foo?.matches[0]?.record).toMatchObject({
+          summary: "Foo issue",
+          aliases: ["CVE-2026-0001"],
+          severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N" }],
+        });
+        expect(JSON.parse(foo?.matches[0]?.evidenceJson ?? "null")).toEqual([
+          {
+            kind: "range",
+            rangeType: "SEMVER",
+            events: [{ introduced: "1.0.0" }, { fixed: "1.1.0" }],
+            explanation: "matched SEMVER range (introduced 1.0.0, fixed 1.1.0)",
+          },
+        ]);
+        const shared = store.getLatestVulnerabilityQuery("npm", "shared", "2.0.0");
+        expect(shared?.status).toBe("ok");
+        expect(shared?.matches).toEqual([]);
+        const rawCount = store.db
+          .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM vulnerability_records")
+          .get();
+        expect(rawCount?.count).toBe(3);
+        const detailRequests = requests
+          .filter((request) => request.url.includes("/vulns/"))
+          .map((request) => request.url);
+        expect(detailRequests).toHaveLength(3);
+      } finally {
+        store.close();
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  test("isolates OSV detail-fetch failures to the affected package query", async () => {
+    const project = makeProject();
+    try {
+      await runScan(project.root, { dbPath: project.dbPath, now: "2027-01-01T00:00:00.000Z" });
+      const client = new HttpClient({
+        attempts: 1,
+        sleep: async () => {},
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname.endsWith("/packages/lookup")) {
+            return new Response("not found", { status: 404 });
+          }
+          if (url.pathname.endsWith("/querybatch")) {
+            return Response.json({
+              results: [
+                { vulns: [] },
+                { vulns: [{ id: "GHSA-broken", modified: "2026-12-01T00:00:00.000Z" }] },
+                { vulns: [] },
+              ],
+            });
+          }
+          if (url.pathname.endsWith("/vulns/GHSA-broken")) {
+            return new Response("broken", { status: 500 });
+          }
+          return new Response("unexpected", { status: 500 });
+        },
+      });
+      const result = await runEnrich({ dbPath: project.dbPath, client });
+      expect(result.packages).toEqual({ queried: 3, found: 0, missing: 3, errors: 0 });
+      expect(result.vulnerabilities).toEqual({
+        queried: 3,
+        matches: 0,
+        vulnerablePackages: 0,
+        errors: 1,
+      });
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain("vulnerability npm/foo@1.0.0");
+      expect(result.errors[0]).toContain("HTTP 500");
+
+      const store = openStore(project.dbPath);
+      try {
+        const foo = store.getLatestVulnerabilityQuery("npm", "foo", "1.0.0");
+        expect(foo).toMatchObject({ status: "error", matches: [] });
+        expect(foo?.error).toContain("HTTP 500");
+        expect(store.getLatestVulnerabilityQuery("npm", "bar", "2.0.0")?.status).toBe("ok");
+        expect(store.getLatestVulnerabilityQuery("npm", "shared", "2.0.0")?.status).toBe("ok");
+        const run = store.db
+          .query<{ package_count: number; repo_count: number }, []>(
+            "SELECT package_count, repo_count FROM enrichment_runs ORDER BY id DESC LIMIT 1",
+          )
+          .get();
+        expect(run).toEqual({ package_count: 3, repo_count: 0 });
+      } finally {
+        store.close();
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  test("isolates OSV batch failures and still records package enrichment", async () => {
+    const project = makeProject();
+    try {
+      await runScan(project.root, { dbPath: project.dbPath, now: "2027-01-01T00:00:00.000Z" });
+      const client = new HttpClient({
+        attempts: 1,
+        sleep: async () => {},
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname.endsWith("/packages/lookup")) {
+            return new Response("not found", { status: 404 });
+          }
+          return new Response("osv down", { status: 503 });
+        },
+      });
+      const result = await runEnrich({ dbPath: project.dbPath, client });
+      expect(result.packages).toEqual({ queried: 3, found: 0, missing: 3, errors: 0 });
+      expect(result.vulnerabilities).toEqual({
+        queried: 3,
+        matches: 0,
+        vulnerablePackages: 0,
+        errors: 3,
+      });
+      expect(result.errors).toHaveLength(3);
+      expect(result.errors.every((error) => error.includes("HTTP 503"))).toBe(true);
+
+      const store = openStore(project.dbPath);
+      try {
+        const rows = store.db
+          .query<{ status: string; error: string | null }, []>(
+            "SELECT status, error FROM vulnerability_queries ORDER BY id",
+          )
+          .all();
+        expect(rows).toHaveLength(3);
+        expect(rows.every((row) => row.status === "error")).toBe(true);
+        expect(rows.every((row) => row.error?.includes("HTTP 503"))).toBe(true);
+        expect(store.db.query("SELECT COUNT(*) AS count FROM enrichment_runs").get()).toEqual({
+          count: 1,
+        });
+      } finally {
+        store.close();
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
   test("isolates per-package errors and still records the run", async () => {
     const project = makeProject();
     try {
@@ -142,6 +403,9 @@ describe("runEnrich", () => {
         sleep: async () => {},
         fetch: async (input) => {
           const url = new URL(String(input));
+          if (url.pathname.endsWith("/querybatch")) {
+            return Response.json({ results: [{ vulns: [] }, { vulns: [] }, { vulns: [] }] });
+          }
           if (url.searchParams.get("name") === "foo") {
             return new Response("boom", { status: 500 });
           }

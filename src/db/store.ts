@@ -106,6 +106,70 @@ export interface RepoObservation extends RepoObservationInput {
   repositoryId: number;
 }
 
+export interface VulnerabilitySeverity {
+  type: string;
+  score: string;
+}
+
+export interface VulnerabilityRecordInput {
+  osvId: string;
+  observedAt: string;
+  modified: string | null;
+  withdrawnAt: string | null;
+  summary: string | null;
+  aliases: string[];
+  severity: VulnerabilitySeverity[];
+  sourceUrl: string;
+  rawJson: string;
+}
+
+export interface VulnerabilityRecord extends VulnerabilityRecordInput {
+  id: number;
+}
+
+export interface VulnerabilityMatchInput {
+  vulnerabilityRecordId: number;
+  osvId: string;
+  evidence: unknown;
+  sourceUrl: string;
+}
+
+export interface VulnerabilityQueryInput {
+  ecosystem: string;
+  name: string;
+  version: string;
+  observedAt: string;
+  status: "ok" | "error";
+  sourceUrl: string;
+  responseJson: string;
+  error: string | null;
+  matches: VulnerabilityMatchInput[];
+}
+
+export interface VulnerabilityMatchRecord {
+  id: number;
+  queryId: number;
+  vulnerabilityRecordId: number;
+  osvId: string;
+  observedAt: string;
+  evidenceJson: string;
+  sourceUrl: string;
+  record: VulnerabilityRecord;
+}
+
+export interface VulnerabilityQueryRecord {
+  id: number;
+  ecosystem: string;
+  name: string;
+  version: string;
+  observedAt: string;
+  status: "ok" | "error";
+  sourceUrl: string;
+  responseJson: string;
+  error: string | null;
+  matches: VulnerabilityMatchRecord[];
+}
+
 export interface EnrichmentRunInput {
   scanId: number;
   startedAt: string;
@@ -212,6 +276,41 @@ interface RawRepoObservationRow {
   rawJson: string;
 }
 
+interface RawVulnerabilityRecordRow {
+  id: number;
+  osvId: string;
+  observedAt: string;
+  modified: string | null;
+  withdrawnAt: string | null;
+  summary: string | null;
+  aliasesJson: string;
+  severityJson: string;
+  sourceUrl: string;
+  rawJson: string;
+}
+
+interface RawVulnerabilityQueryRow {
+  id: number;
+  ecosystem: string;
+  name: string;
+  version: string;
+  observedAt: string;
+  status: string;
+  sourceUrl: string;
+  responseJson: string;
+  error: string | null;
+}
+
+interface RawVulnerabilityMatchRow {
+  id: number;
+  queryId: number;
+  vulnerabilityRecordId: number;
+  osvId: string;
+  observedAt: string;
+  evidenceJson: string;
+  sourceUrl: string;
+}
+
 function parseJsonArray(text: string): string[] {
   try {
     const value: unknown = JSON.parse(text);
@@ -221,6 +320,39 @@ function parseJsonArray(text: string): string[] {
   } catch {
     return [];
   }
+}
+
+function parseSeverityEntries(text: string): VulnerabilitySeverity[] {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (!Array.isArray(value)) return [];
+    const entries: VulnerabilitySeverity[] = [];
+    for (const item of value) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const candidate = item as Record<string, unknown>;
+      if (typeof candidate.type === "string" && typeof candidate.score === "string") {
+        entries.push({ type: candidate.type, score: candidate.score });
+      }
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+function mapVulnerabilityRecord(row: RawVulnerabilityRecordRow): VulnerabilityRecord {
+  return {
+    id: row.id,
+    osvId: row.osvId,
+    observedAt: row.observedAt,
+    modified: row.modified,
+    withdrawnAt: row.withdrawnAt,
+    summary: row.summary,
+    aliases: parseJsonArray(row.aliasesJson),
+    severity: parseSeverityEntries(row.severityJson),
+    sourceUrl: row.sourceUrl,
+    rawJson: row.rawJson,
+  };
 }
 
 function nullableBool(value: number | null): boolean | null {
@@ -620,6 +752,162 @@ export class Store {
       found: row.found === 1,
       archived: nullableBool(row.archived),
       fork: nullableBool(row.fork),
+    };
+  }
+
+  insertVulnerabilityRecord(input: VulnerabilityRecordInput): number {
+    const row = this.db
+      .query<
+        { id: number },
+        [
+          string,
+          string,
+          string | null,
+          string | null,
+          string | null,
+          string,
+          string,
+          string,
+          string,
+        ]
+      >(`
+        INSERT INTO vulnerability_records (
+          osv_id, observed_at, modified, withdrawn_at, summary,
+          aliases_json, severity_json, source_url, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING id
+      `)
+      .get(
+        input.osvId,
+        input.observedAt,
+        input.modified,
+        input.withdrawnAt,
+        input.summary,
+        JSON.stringify(input.aliases),
+        JSON.stringify(input.severity),
+        input.sourceUrl,
+        input.rawJson,
+      );
+    if (!row) throw new Error("Failed to insert vulnerability record");
+    return row.id;
+  }
+
+  insertVulnerabilityQuery(input: VulnerabilityQueryInput): number {
+    const insertQuery = this.db.query<
+      { id: number },
+      [string, string, string, string, string, string, string, string | null]
+    >(`
+      INSERT INTO vulnerability_queries (
+        ecosystem, name, version, observed_at, status, source_url, response_json, error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      RETURNING id
+    `);
+    const insertMatch = this.db.query<void, [number, number, string, string, string, string]>(`
+      INSERT INTO vulnerability_matches (
+        query_id, vulnerability_record_id, osv_id, observed_at, evidence_json, source_url
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    const run = this.db.transaction((): number => {
+      const query = insertQuery.get(
+        input.ecosystem,
+        input.name,
+        input.version,
+        input.observedAt,
+        input.status,
+        input.sourceUrl,
+        input.responseJson,
+        input.error,
+      );
+      if (!query) throw new Error("Failed to insert vulnerability query");
+      for (const match of input.matches) {
+        insertMatch.run(
+          query.id,
+          match.vulnerabilityRecordId,
+          match.osvId,
+          input.observedAt,
+          JSON.stringify(match.evidence ?? null),
+          match.sourceUrl,
+        );
+      }
+      return query.id;
+    });
+
+    return run.immediate();
+  }
+
+  getVulnerabilityRecord(id: number): VulnerabilityRecord | null {
+    const row = this.db
+      .query<RawVulnerabilityRecordRow, [number]>(`
+        SELECT
+          id,
+          osv_id AS osvId,
+          observed_at AS observedAt,
+          modified,
+          withdrawn_at AS withdrawnAt,
+          summary,
+          aliases_json AS aliasesJson,
+          severity_json AS severityJson,
+          source_url AS sourceUrl,
+          raw_json AS rawJson
+        FROM vulnerability_records
+        WHERE id = ?
+      `)
+      .get(id);
+    return row ? mapVulnerabilityRecord(row) : null;
+  }
+
+  getLatestVulnerabilityQuery(
+    ecosystem: string,
+    name: string,
+    version: string,
+  ): VulnerabilityQueryRecord | null {
+    const row = this.db
+      .query<RawVulnerabilityQueryRow, [string, string, string]>(`
+        SELECT
+          id,
+          ecosystem,
+          name,
+          version,
+          observed_at AS observedAt,
+          status,
+          source_url AS sourceUrl,
+          response_json AS responseJson,
+          error
+        FROM vulnerability_queries
+        WHERE ecosystem = ? AND name = ? AND version = ?
+        ORDER BY id DESC
+        LIMIT 1
+      `)
+      .get(ecosystem, name, version);
+    if (!row) return null;
+
+    const matchRows = this.db
+      .query<RawVulnerabilityMatchRow, [number]>(`
+        SELECT
+          id,
+          query_id AS queryId,
+          vulnerability_record_id AS vulnerabilityRecordId,
+          osv_id AS osvId,
+          observed_at AS observedAt,
+          evidence_json AS evidenceJson,
+          source_url AS sourceUrl
+        FROM vulnerability_matches
+        WHERE query_id = ?
+        ORDER BY id
+      `)
+      .all(row.id);
+
+    const matches: VulnerabilityMatchRecord[] = [];
+    for (const match of matchRows) {
+      const record = this.getVulnerabilityRecord(match.vulnerabilityRecordId);
+      if (record) matches.push({ ...match, record });
+    }
+
+    return {
+      ...row,
+      status: row.status === "error" ? "error" : "ok",
+      matches,
     };
   }
 
